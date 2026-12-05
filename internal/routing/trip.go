@@ -57,6 +57,11 @@ type Request struct {
 	// ends) or "distance" (total driven distance). Deadlines come first
 	// either way.
 	Objective string `json:"objective,omitempty"`
+	// ZoneSwitchS is the extra cost, in seconds, of moving between two
+	// visits of different zones (0 = zones ignored). A soft rule: a block
+	// stays together unless a deadline or the road layout makes leaving it
+	// worth more than this.
+	ZoneSwitchS float64 `json:"zone_switch_s,omitempty"`
 }
 
 // ByDistance reports whether optimize minimizes distance instead of time.
@@ -136,6 +141,9 @@ func (r Request) Validate() error {
 	if r.Objective != "" && r.Objective != ObjectiveTime && r.Objective != ObjectiveDistance {
 		return bad("unsupported objective %q (\"time\" or \"distance\")", r.Objective)
 	}
+	if r.ZoneSwitchS < 0 || r.ZoneSwitchS > MaxZoneSwitchS {
+		return bad("zone_switch_s must be 0 to %d", MaxZoneSwitchS)
+	}
 	if r.LockFirst < 0 || r.LockFirst > len(r.Visits) {
 		return bad("lock_first must be 0 to the number of visits")
 	}
@@ -165,6 +173,9 @@ func (r Request) Validate() error {
 		}
 		if v.ServiceS < 0 || v.ServiceS > MaxServiceS {
 			return bad("visit %q: service_s must be 0 to %d", v.ID, MaxServiceS)
+		}
+		if len(v.Zone) > 64 {
+			return bad("visit %q: zone too long", v.ID)
 		}
 		if v.Earliest < 0 || v.Latest < 0 || (v.Earliest > 0 && v.Latest > 0 && v.Earliest > v.Latest) {
 			return bad("visit %q: invalid time window", v.ID)
@@ -378,6 +389,8 @@ type Comparison struct {
 	Message   string `json:"message"`
 	// Matrix describes how candidate orders were scored.
 	Matrix MatrixInfo `json:"matrix"`
+	// Zones reports zone changes when the request used zones.
+	Zones *ZoneReport `json:"zones,omitempty"`
 }
 
 // MatrixInfo reports the travel-time matrix the search used.
@@ -553,6 +566,7 @@ func Optimize(ctx context.Context, p Provider, r Request) (Comparison, error) {
 	pr := newProblem(r, m, base[:r.LockFirst])
 	if r.ByDistance() {
 		pr.d = dm
+		pr.zoneCost = r.ZoneSwitchS * ZoneSwitchMPerS
 	}
 	best := search(pr, base[r.LockFirst:], time.Now().Add(OptimizeTime))
 	proposed := make([]string, 0, n)
@@ -565,6 +579,7 @@ func Optimize(ctx context.Context, p Provider, r Request) (Comparison, error) {
 		return cmp, err
 	}
 	cmp.Baseline = baseline
+	cmp.Zones = r.zoneReport(r.Order, r.Order)
 	if equalOrder(proposed, r.Order) {
 		cmp.Message = "No better order found; keeping the current order."
 		return cmp, nil
@@ -580,6 +595,16 @@ func Optimize(ctx context.Context, p Provider, r Request) (Comparison, error) {
 	cmp.SavingS = math.Round(saving)
 	savingM := baseline.TotalDistanceM - prop.TotalDistanceM
 	cmp.SavingM = math.Round(savingM)
+	// Fewer zone changes count as saved time (or distance) at the
+	// request's rate, so a zone-friendly order is not rejected for being a
+	// little slower.
+	fewer := r.zoneSwitches(r.Order) - r.zoneSwitches(proposed)
+	zoneGainS := r.ZoneSwitchS * float64(fewer)
+	accept := func() {
+		cmp.Proposed = &prop
+		cmp.Improved = true
+		cmp.Zones = r.zoneReport(r.Order, proposed)
+	}
 	if r.ByDistance() {
 		switch {
 		case prop.LateS < baseline.LateS-1:
@@ -590,9 +615,11 @@ func Optimize(ctx context.Context, p Provider, r Request) (Comparison, error) {
 		case prop.LateS > baseline.LateS+1:
 			cmp.Message = "The shorter order found would be later at time-limited stops; keeping the current order."
 			return cmp, nil
-		case savingM < MinImprovementM:
+		case savingM+zoneGainS*ZoneSwitchMPerS < MinImprovementM:
 			cmp.Message = fmt.Sprintf("The best order found saves %s, less than %s; keeping the current order.", miles(math.Max(savingM, 0)), miles(MinImprovementM))
 			return cmp, nil
+		case fewer > 0:
+			cmp.Message = zonesMessage(fewer, saving)
 		default:
 			cmp.Message = "Estimated " + miles(savingM) + " less driving"
 			switch {
@@ -604,8 +631,7 @@ func Optimize(ctx context.Context, p Provider, r Request) (Comparison, error) {
 				cmp.Message += "."
 			}
 		}
-		cmp.Proposed = &prop
-		cmp.Improved = true
+		accept()
 		return cmp, nil
 	}
 	switch {
@@ -617,14 +643,17 @@ func Optimize(ctx context.Context, p Provider, r Request) (Comparison, error) {
 	case prop.LateS > baseline.LateS+1:
 		cmp.Message = "The shorter order found would be later at time-limited stops; keeping the current order."
 		return cmp, nil
-	case saving < MinImprovementS:
+	case saving+zoneGainS < MinImprovementS:
 		cmp.Message = fmt.Sprintf("The best order found saves %.0f s, less than %d s; keeping the current order.", math.Max(saving, 0), MinImprovementS)
 		return cmp, nil
+	case fewer > 0:
+		cmp.Message = zonesMessage(fewer, saving)
+	case fewer < 0:
+		cmp.Message = fmt.Sprintf("Estimated %.0f min shorter (%d more zone change%s).", saving/60, -fewer, plural(-fewer))
 	default:
 		cmp.Message = fmt.Sprintf("Estimated %.0f min shorter.", saving/60)
 	}
-	cmp.Proposed = &prop
-	cmp.Improved = true
+	accept()
 	return cmp, nil
 }
 
@@ -741,6 +770,10 @@ type problem struct {
 	open    []float64 // seconds after departure; 0 = none
 	close   []float64 // +Inf = none
 	service []float64
+	// zone[i] is node i's zone index (-1 = none); zoneCost is charged per
+	// move between two different zones (seconds, or metres by distance).
+	zone     []int
+	zoneCost float64
 }
 
 func newProblem(r Request, m [][]float64, locked []int) *problem {
@@ -763,6 +796,7 @@ func newProblem(r Request, m [][]float64, locked []int) *problem {
 		}
 		pr.service[i+1] = r.serviceOf(v)
 	}
+	pr.zone, pr.zoneCost = r.zoneIndex(size), r.ZoneSwitchS
 	t, prev := 0.0, 0
 	for _, v := range locked {
 		t = pr.step(t, prev, v)
@@ -784,8 +818,9 @@ func (p *problem) step(t float64, prev, v int) float64 {
 
 // cost scores an order of the searched visits.
 func (p *problem) cost(order []int) float64 {
-	t, late, prev, dist := p.t0, 0.0, p.origin, 0.0
+	t, late, prev, dist, pen := p.t0, 0.0, p.origin, 0.0, 0.0
 	for _, v := range order {
+		pen += p.zonePen(prev, v)
 		arrive := t + p.m[prev][v]
 		if arrive > p.close[v] {
 			late += arrive - p.close[v]
@@ -803,17 +838,17 @@ func (p *problem) cost(order []int) float64 {
 		}
 	}
 	if p.d != nil {
-		return dist + LatePenaltyM*late
+		return dist + LatePenaltyM*late + pen
 	}
-	return t + LatePenalty*late
+	return t + LatePenalty*late + pen
 }
 
 // edge is the objective's cost of travelling a -> b (greedy choices).
 func (p *problem) edge(a, b int) float64 {
 	if p.d != nil {
-		return p.d[a][b]
+		return p.d[a][b] + p.zonePen(a, b)
 	}
-	return p.m[a][b]
+	return p.m[a][b] + p.zonePen(a, b)
 }
 
 // windowed reports whether any searched visit has a time window.
@@ -876,7 +911,7 @@ func search(p *problem, base []int, deadline time.Time) []int {
 	// Iterated local search: kick the best tour with a double-bridge move
 	// and re-optimize; keep strict improvements. Seeded, so a given matrix
 	// always gives the same answer.
-	if len(base) >= 8 {
+	if len(base) >= 8 || (p.zoned() && len(base) >= 4) {
 		rng := rand.New(rand.NewPCG(uint64(len(base)), 0x7e51a))
 		for stall := 0; stall < ilsStall && time.Now().Before(deadline); stall++ {
 			if consider(improve(p, doubleBridge(best, rng), deadline)) {
@@ -896,6 +931,12 @@ func exact(p *problem, visits []int) []int {
 	if n == 0 {
 		return nil
 	}
+	// Zone changes add cost but no time. Without windows time is additive,
+	// so counting them as time keeps the DP exact; with windows that would
+	// move arrivals, so the heuristics decide.
+	if p.zoned() && p.windowed() {
+		return nil
+	}
 	full := 1<<n - 1
 	dp := make([]float64, (full+1)*n)
 	par := make([]int8, (full+1)*n)
@@ -906,7 +947,7 @@ func exact(p *problem, visits []int) []int {
 		if t+p.m[from][v] > p.close[v] {
 			return Inf
 		}
-		return p.step(t, from, v)
+		return p.step(t, from, v) + p.zonePen(from, v)
 	}
 	for j, v := range visits {
 		dp[(1<<j)*n+j] = reach(p.t0, p.origin, v)

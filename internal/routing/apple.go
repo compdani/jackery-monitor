@@ -52,6 +52,10 @@ type Point struct {
 	Latest   int64 `json:"latest,omitempty"`
 	// ServiceS overrides the request's per-visit service time.
 	ServiceS float64 `json:"service_s,omitempty"`
+	// Zone groups visits the driver wants done together (a block). With
+	// the request's ZoneSwitchS set, optimize charges that many seconds
+	// each time the route moves from one zone to another. "" = no zone.
+	Zone string `json:"zone,omitempty"`
 }
 
 // Cost is a road travel estimate between two points.
