@@ -6,12 +6,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/compdani/jackery-monitor/internal/ble"
 	"github.com/compdani/jackery-monitor/internal/ecoflow"
+	"github.com/compdani/jackery-monitor/internal/ecoflow/efpb"
+	"google.golang.org/protobuf/proto"
 )
 
 // siseliPortal is a recorded-shape solar.siseli.com fixture.
@@ -111,22 +114,60 @@ func (e *ecoflowHTTP) Do(r *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}}, nil
 }
 
-type fakeSession struct{ subs atomic.Int32 }
+type publishedMQTT struct {
+	topic   string
+	qos     byte
+	payload []byte
+}
+
+type fakeSession struct {
+	subs      atomic.Int32
+	mu        sync.Mutex
+	published []publishedMQTT
+}
 
 func (f *fakeSession) Subscribe(s []ecoflow.Subscription) error {
 	f.subs.Add(int32(len(s)))
 	return nil
 }
-func (f *fakeSession) Publish(string, byte, []byte) error { return nil }
-func (f *fakeSession) Stop()                              {}
+func (f *fakeSession) Publish(topic string, qos byte, payload []byte) error {
+	f.mu.Lock()
+	f.published = append(f.published, publishedMQTT{topic: topic, qos: qos, payload: append([]byte(nil), payload...)})
+	f.mu.Unlock()
+	return nil
+}
+func (f *fakeSession) Stop() {}
+func (f *fakeSession) setPublishes() []publishedMQTT {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []publishedMQTT
+	for _, p := range f.published {
+		if strings.HasSuffix(p.topic, "/thing/property/set") {
+			out = append(out, p)
+		}
+	}
+	return out
+}
 
-type fakeMQTT struct{ starts atomic.Int32 }
+type fakeMQTT struct {
+	starts atomic.Int32
+	mu     sync.Mutex
+	last   *fakeSession
+}
 
 func (m *fakeMQTT) Start(_ ecoflow.MQTTOptions, cb ecoflow.MQTTCallbacks) (ecoflow.MQTTSession, error) {
 	m.starts.Add(1)
 	s := &fakeSession{}
+	m.mu.Lock()
+	m.last = s
+	m.mu.Unlock()
 	go cb.OnConnect(s, ecoflow.ConnackReason{})
 	return s, nil
+}
+func (m *fakeMQTT) session() *fakeSession {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.last
 }
 
 func TestEcoFlowFleetAndSiseliOverlay(t *testing.T) {
@@ -213,6 +254,99 @@ func TestEcoFlowFleetAndSiseliOverlay(t *testing.T) {
 	s.ecoflowTick(context.Background(), float64(time.Now().Unix()))
 	if v = contractJSON(t, h, "GET", "/api/ecoflow/credentials", "", token, 200); v["state"] != "idle" {
 		t.Fatal(v)
+	}
+}
+
+func TestEcoFlowSetOutput(t *testing.T) {
+	s, h := testServer(t)
+	doer, mqtt := &ecoflowHTTP{}, &fakeMQTT{}
+	s.FleetIO.EcoFlowHTTP, s.FleetIO.EcoFlowMQTT = doer, mqtt
+	token := contractToken(t, h)
+
+	// Before EcoFlow MQTT starts, toggling an EcoFlow device returns 503 (never 502).
+	contractJSON(t, h, "POST", "/api/set_output", `{"device_sn":"ecoflow:R1","port":"ac","on":true}`, token, 503)
+	// Siseli output toggles fail explicitly with 400.
+	contractJSON(t, h, "POST", "/api/set_output", `{"device_sn":"siseli:99","port":"ac","on":false}`, token, 400)
+
+	contractJSON(t, h, "POST", "/api/ecoflow/devices", `{"sn":"R1","alias":"Delta","capacity_wh":2048,"siseli_device_sn":"siseli:99","roles":["battery","output"]}`, token, 200)
+	contractJSON(t, h, "POST", "/api/ecoflow/credentials", `{"email":"e@x","password":"pw"}`, token, 200)
+	s.ecoflowTick(context.Background(), float64(time.Now().Unix()))
+
+	// Seed linked Siseli + EcoFlow live telemetry so linked_ecoflow is fresh.
+	soc := 60
+	s.fleet.siseli.mu.Lock()
+	s.fleet.siseli.telemetry = map[string]map[string]any{"siseli:99": {"telemetry": map[string]any{"battery_percent": 40.0, "output_power_w": 100.0}, "ts": float64(time.Now().Unix()), "origin": "http"}}
+	s.fleet.siseli.mu.Unlock()
+	s.ecoflowUpdate("ecoflow:R1", ecoflow.Telemetry{BatteryPercent: &soc, ACOn: false}, ecoflow.Detail{})
+
+	// Unsupported port on EcoFlow returns 400 (not 502).
+	contractJSON(t, h, "POST", "/api/set_output", `{"device_sn":"ecoflow:R1","port":"car","on":true}`, token, 400)
+
+	// AC ON via /api/set_output succeeds even without a Jackery cloud client.
+	v := contractJSON(t, h, "POST", "/api/set_output", `{"device_sn":"ecoflow:R1","port":"ac","on":true}`, token, 200)
+	if v["ok"] != true || v["port"] != "ac" || v["on"] != true || v["device_sn"] != "ecoflow:R1" {
+		t.Fatalf("unexpected AC ON response: %v", v)
+	}
+	st := contractJSON(t, h, "GET", "/api/status?view_device_id=siseli:99", "", token, 200)
+	linked := st["telemetry"].(map[string]any)["linked_ecoflow"].([]any)
+	if linked[0].(map[string]any)["telemetry"].(map[string]any)["ac_on"] != true {
+		t.Fatalf("expected optimistic linked ac_on=true, got %v", linked)
+	}
+
+	// AC OFF via /api/set_output succeeds, flips optimistic state, and does not write Jackery watchdog state.
+	v = contractJSON(t, h, "POST", "/api/set_output", `{"device_sn":"ecoflow:R1","port":"ac","on":false}`, token, 200)
+	if v["ok"] != true || v["on"] != false {
+		t.Fatalf("unexpected AC OFF response: %v", v)
+	}
+	st = contractJSON(t, h, "GET", "/api/status?view_device_id=siseli:99", "", token, 200)
+	linked = st["telemetry"].(map[string]any)["linked_ecoflow"].([]any)
+	if linked[0].(map[string]any)["telemetry"].(map[string]any)["ac_on"] != false {
+		t.Fatalf("expected optimistic linked ac_on=false, got %v", linked)
+	}
+	if _, err := s.Store.Get("settings", "inverter_watchdog_state:ecoflow:R1"); !isMissing(err) {
+		t.Fatalf("unexpected watchdog state for ecoflow: %v", err)
+	}
+
+	// Verify both MQTT publishes encoded the expected Delta3SetCommand values.
+	pubs := mqtt.session().setPublishes()
+	if len(pubs) != 2 {
+		t.Fatalf("expected 2 set publishes, got %d", len(pubs))
+	}
+	for i, want := range []uint32{1, 0} {
+		if pubs[i].topic != "/app/1234567/R1/thing/property/set" {
+			t.Fatalf("publish %d topic = %q", i, pubs[i].topic)
+		}
+		var env efpb.Delta3SendHeaderMsg
+		if err := proto.Unmarshal(pubs[i].payload, &env); err != nil || len(env.Msg) != 1 {
+			t.Fatalf("publish %d envelope err=%v", i, err)
+		}
+		var cmd efpb.Delta3SetCommand
+		if err := proto.Unmarshal(env.Msg[0].Pdata, &cmd); err != nil {
+			t.Fatalf("publish %d cmd err=%v", i, err)
+		}
+		if cmd.CfgAcOutOpen == nil || *cmd.CfgAcOutOpen != want {
+			t.Fatalf("publish %d CfgAcOutOpen=%v want %d", i, cmd.CfgAcOutOpen, want)
+		}
+	}
+
+	// Standalone EcoFlow view also reflects optimistic output toggles immediately.
+	contractJSON(t, h, "POST", "/api/ecoflow/devices/ecoflow:R1/link", `{"siseli_device_sn":""}`, token, 200)
+	contractJSON(t, h, "POST", "/api/set_output", `{"device_sn":"ecoflow:R1","port":"dc","on":true}`, token, 200)
+	st = contractJSON(t, h, "GET", "/api/status?view_device_id=ecoflow:R1", "", token, 200)
+	if st["telemetry"].(map[string]any)["dc_on"] != true {
+		t.Fatalf("expected standalone optimistic dc_on=true, got %v", st["telemetry"])
+	}
+
+	// Assistant toolSetOutput also routes EcoFlow SNs through EcoFlow MQTT.
+	res, err := s.toolSetOutput(context.Background(), assistantCall{sn: "ecoflow:R1", args: map[string]any{"port": "ac", "on": true}})
+	if err != nil {
+		t.Fatalf("toolSetOutput ecoflow: %v", err)
+	}
+	if m, ok := res.(map[string]any); !ok || m["ok"] != true || m["on"] != true {
+		t.Fatalf("unexpected toolSetOutput result: %v", res)
+	}
+	if got := len(mqtt.session().setPublishes()); got != 4 {
+		t.Fatalf("expected 4 total set publishes, got %d", got)
 	}
 }
 

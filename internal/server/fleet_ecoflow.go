@@ -74,6 +74,77 @@ func (s *Server) ecoflowLive() map[string]ecoflow.Live {
 	}
 	return out
 }
+
+// ecoflowSetOutput sends an AC/DC/USB toggle over the private EcoFlow MQTT
+// client, applies optimistic telemetry to rt.live, and wakes realtime clients.
+// It returns the HTTP status code and any error.
+func (s *Server) ecoflowSetOutput(deviceSN, port string, on bool) (int, error) {
+	rt := s.ecoflowInit()
+	rt.mu.Lock()
+	client := rt.client
+	rt.mu.Unlock()
+	if client == nil {
+		return http.StatusServiceUnavailable, errors.New("EcoFlow MQTT client not running")
+	}
+	raw := ecoflow.RawSNFromSN(deviceSN)
+	if err := client.SetOutput(raw, port, on); err != nil {
+		return http.StatusBadRequest, err
+	}
+	teleKey := map[string]string{"ac": "ac_on", "dc": "dc_on", "usb": "usb_on"}[port]
+	if teleKey == "" {
+		teleKey = port
+	}
+	ts := float64(time.Now().UnixNano()) / 1e9
+	rt.mu.Lock()
+	cur := rt.live[deviceSN]
+	tele := make(map[string]any, len(cur.Telemetry)+1)
+	for k, v := range cur.Telemetry {
+		tele[k] = v
+	}
+	tele[teleKey] = on
+	cur.Telemetry = tele
+	cur.TS = &ts
+	rt.live[deviceSN] = cur
+	rt.mu.Unlock()
+
+	s.publishRealtime(deviceTopic(deviceSN), map[string]any{"kind": "telemetry", "device_sn": deviceSN})
+	if row, ok := rt.reg.Get(deviceSN); ok && row.SiseliDeviceSN != nil && *row.SiseliDeviceSN != "" {
+		s.publishRealtime(deviceTopic(*row.SiseliDeviceSN), map[string]any{"kind": "telemetry", "device_sn": *row.SiseliDeviceSN})
+	}
+	s.publishRealtime(fleetTopic, map[string]any{"kind": "status"})
+	return http.StatusOK, nil
+}
+
+// ecoflowViewStatus overlays fresher in-memory EcoFlow telemetry (including
+// optimistic output toggles) when viewing a standalone EcoFlow device.
+func (s *Server) ecoflowViewStatus(out map[string]any) {
+	device, _ := out["device"].(map[string]any)
+	sn := str(device, "device_sn")
+	if !ecoflow.IsEcoflowSN(sn) && str(device, "source") != "ecoflow" {
+		return
+	}
+	live, ok := s.ecoflowLive()[sn]
+	if !ok || live.Telemetry == nil || live.TS == nil {
+		return
+	}
+	if *live.TS < num.FloatFrom(out, "last_update_ts") {
+		return
+	}
+	merged := map[string]any{}
+	if prev, ok := out["telemetry"].(map[string]any); ok {
+		for k, v := range prev {
+			merged[k] = v
+		}
+	}
+	for k, v := range live.Telemetry {
+		merged[k] = v
+	}
+	out["telemetry"] = merged
+	out["last_update_ts"] = *live.TS
+	if *live.TS > float64(time.Now().Unix())-600 {
+		out["connection_status"] = "connected"
+	}
+}
 func (s *Server) ecoflowCreds() (*ecoflow.Credentials, error) {
 	raw, err := s.Store.Secret(s.Key, "ecoflow")
 	if isMissing(err) {

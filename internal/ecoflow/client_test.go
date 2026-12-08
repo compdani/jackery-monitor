@@ -591,6 +591,26 @@ func TestSetOutputPublishesConfigWrite(t *testing.T) {
 	if c.ParamsFor("D3M1TEST")["cfg_ac_out_open"] != 1.0 {
 		t.Fatalf("params = %v", c.ParamsFor("D3M1TEST"))
 	}
+	if err := c.SetOutput("D3M1TEST", "ac", false); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.published) != 2 || s.published[1].topic != "/app/2104/D3M1TEST/thing/property/set" {
+		t.Fatalf("published = %+v", s.published)
+	}
+	var offEnv efpb.Delta3SendHeaderMsg
+	if err := proto.Unmarshal(s.published[1].payload, &offEnv); err != nil || len(offEnv.Msg) != 1 {
+		t.Fatalf("off envelope = %+v, err = %v", &offEnv, err)
+	}
+	var offCmd efpb.Delta3SetCommand
+	if err := proto.Unmarshal(offEnv.Msg[0].Pdata, &offCmd); err != nil {
+		t.Fatalf("off cmd unmarshal: %v", err)
+	}
+	if offCmd.CfgAcOutOpen == nil || *offCmd.CfgAcOutOpen != 0 {
+		t.Fatalf("expected explicit CfgAcOutOpen=0, got %+v", &offCmd)
+	}
+	if c.ParamsFor("D3M1TEST")["cfg_ac_out_open"] != 0.0 {
+		t.Fatalf("params after off = %v", c.ParamsFor("D3M1TEST"))
+	}
 	// guards
 	if err := c.SetOutput("D3M1TEST", "bogus", true); err == nil {
 		t.Fatal("unsupported port")

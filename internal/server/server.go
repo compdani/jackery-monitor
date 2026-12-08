@@ -378,18 +378,6 @@ func (s *Server) serveCloudRPC(w http.ResponseWriter, r *http.Request, rpcRoute 
 		fail(w, 405, "method not allowed")
 		return
 	}
-	if s.Cloud == nil {
-		fail(w, 503, "device cloud unavailable")
-		return
-	}
-	if p == "/api/set_output" {
-		port := str(b, "port")
-		_, ok := b["on"].(bool)
-		if !ok || (port != "ac" && port != "dc" && port != "usb" && port != "car") {
-			fail(w, 400, "valid port and boolean on required")
-			return
-		}
-	}
 	if b == nil {
 		b = map[string]any{}
 	}
@@ -398,6 +386,32 @@ func (s *Server) serveCloudRPC(w http.ResponseWriter, r *http.Request, rpcRoute 
 		if _, exists := b[k]; !exists && len(values) > 0 {
 			b[k] = values[len(values)-1]
 		}
+	}
+	if p == "/api/set_output" {
+		port := str(b, "port")
+		on, ok := b["on"].(bool)
+		if !ok || (port != "ac" && port != "dc" && port != "usb" && port != "car") {
+			fail(w, 400, "valid port and boolean on required")
+			return
+		}
+		sn := str(b, "device_sn")
+		if ecoflow.IsEcoflowSN(sn) {
+			status, err := s.ecoflowSetOutput(sn, port, on)
+			if err != nil {
+				fail(w, status, err.Error())
+				return
+			}
+			jsonOut(w, 200, map[string]any{"ok": true, "port": port, "on": on, "device_sn": sn})
+			return
+		}
+		if strings.HasPrefix(sn, "siseli:") {
+			fail(w, 400, "Siseli output toggle unsupported; use device settings")
+			return
+		}
+	}
+	if s.Cloud == nil {
+		fail(w, 503, "device cloud unavailable")
+		return
 	}
 	if p == "/api/set_output" && str(b, "port") == "ac" && b["on"] == false {
 		sn := str(b, "device_sn")
@@ -502,6 +516,7 @@ func (s *Server) statusMap(r *http.Request) map[string]any {
 		out["device"] = s.deviceAlias(d)
 	}
 	s.siseliViewStatus(out)
+	s.ecoflowViewStatus(out)
 	s.mergeFleetStatus(out)
 	populateFleetOverview(out)
 	if d, ok := out["device"].(map[string]any); ok {

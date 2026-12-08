@@ -9,6 +9,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/compdani/jackery-monitor/internal/ecoflow"
 	"github.com/compdani/jackery-monitor/internal/forecast"
 	"github.com/compdani/jackery-monitor/internal/store"
 )
@@ -373,10 +374,16 @@ func (s *Server) toolSetOutput(ctx context.Context, c assistantCall) (any, error
 	if port != "ac" && port != "dc" && port != "usb" && port != "car" {
 		return nil, errors.New("invalid port")
 	}
+	on := c.args["on"] == true
+	if ecoflow.IsEcoflowSN(c.sn) {
+		if _, err := s.ecoflowSetOutput(c.sn, port, on); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true, "port": port, "on": on, "device_sn": c.sn}, nil
+	}
 	if s.Cloud == nil {
 		return nil, errors.New("device cloud unavailable")
 	}
-	on := c.args["on"] == true
 	if port == "ac" && !on {
 		done := s.watchdogUserOff(c.sn)
 		defer done()
