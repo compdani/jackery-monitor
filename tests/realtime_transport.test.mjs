@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { connectMonitorRealtime } from '../web/realtime.js';
+import { connectMonitorRealtime } from '../ui/src/lib/realtimeTransport.js';
 
 class FakeSource {
   static instances = [];
@@ -109,7 +109,7 @@ test('custom alert and automation events reach frontend handlers', async () => {
 });
 
 test('payload SSE applies status and serves subscribed energy without follow-up GETs', async () => {
-  const { readRealtimeQuery, fetchRealtimeQuery, realtimeConnected } = await import('../web/realtime.js');
+  const { readRealtimeQuery, fetchRealtimeQuery, realtimeConnected } = await import('../ui/src/lib/realtimeTransport.js');
   const originalFetch = globalThis.fetch;
   const calls = [];
   globalThis.fetch = async (url, init) => { calls.push({ url, init, body: JSON.parse(init.body) }); return { ok: true }; };
@@ -147,7 +147,7 @@ test('payload SSE applies status and serves subscribed energy without follow-up 
 });
 
 test('failed payload apply makes the stream unhealthy and reconnects for a full snapshot', async () => {
-  const { realtimeConnected } = await import('../web/realtime.js');
+  const { realtimeConnected } = await import('../ui/src/lib/realtimeTransport.js');
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => ({ ok: true });
   let fail = false;
@@ -171,7 +171,7 @@ test('failed payload apply makes the stream unhealthy and reconnects for a full 
 });
 
 test('invalid queries and query overflow cannot churn or disable the payload subscription', async () => {
-  const { readRealtimeQuery, resetRealtimeQueries } = await import('../web/realtime.js');
+  const { readRealtimeQuery, resetRealtimeQueries } = await import('../ui/src/lib/realtimeTransport.js');
   resetRealtimeQueries();
   const originalFetch = globalThis.fetch;
   const subscriptions = [];

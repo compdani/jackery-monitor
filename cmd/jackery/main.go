@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"github.com/compdani/jackery-monitor/internal/ble/blehw"
-	"github.com/compdani/jackery-monitor/internal/bridge"
 	"github.com/compdani/jackery-monitor/internal/server"
 	"github.com/compdani/jackery-monitor/internal/store"
 	_ "github.com/compdani/jackery-monitor/migrations"
@@ -40,17 +39,15 @@ func main() {
 				}
 			}
 		}
-		s := &server.Server{Store: &store.Store{App: app}, Key: key, PublicDir: public, Bridge: &bridge.RPC{Address: env("BRIDGE_URL", "127.0.0.1:8766")}}
-		s.BLEAdapter = blehw.New()
+		s := &server.Server{Store: &store.Store{App: app}, Key: key, PublicDir: public}
+		s.FleetIO.BLE = blehw.New()
 		s.CFAccess = server.CFAccessFromEnv()
-		if env("BACKEND", "native") == "native" {
-			s.UseNativeCloud()
-		}
+		s.UseNativeCloud()
 		s.Register(e)
 		ctx, cancel := context.WithCancel(context.Background())
 		app.OnTerminate().BindFunc(func(e *core.TerminateEvent) error {
 			cancel()
-			if closer, ok := s.Bridge.(interface{ Close() }); ok {
+			if closer, ok := s.Cloud.(interface{ Close() }); ok {
 				closer.Close()
 			}
 			return e.Next()

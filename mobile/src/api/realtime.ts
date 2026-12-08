@@ -1,6 +1,6 @@
 import { AppState } from 'react-native';
 import EventSource from 'react-native-sse';
-import { connectMonitorRealtime, realtimeConnected } from '../../../web/realtime.js';
+import { connectMonitorRealtime, realtimeConnected } from '../../../ui/src/lib/realtimeTransport.js';
 import { endpoints } from './client';
 import { useConnection } from '../store/connection';
 import { useLive } from '../store/live';

@@ -1,0 +1,317 @@
+/* ============== Main + Tabs ============== */
+main {
+  /* Default tier — laptops and most desktops. Stays the same as the
+     historical cap so users on 1080p/QHD don't see any change. */
+  max-width: min(95vw, 1500px);
+  margin: 0 auto;
+  padding: 22px;
+}
+/* Tier 2 — 27" QHD / 24" 4K. Cap grows from 1500 to ~1900 so the
+   dashboard fills more of the screen without making line lengths
+   uncomfortable to scan. */
+@media (min-width: 2000px) {
+  main { max-width: min(92vw, 1900px); padding: 26px; }
+}
+/* Tier 3 — 32"+ 4K and ultrawide (3440x1440 etc.). Bigger cap, but
+   still bounded — at 5K we'd otherwise hit ~5000px-wide rows that
+   are very hard to scan visually. 2400px is roughly the sweet spot
+   where the chart and battery-pack bars look full but the hero
+   cards aren't absurdly wide. */
+@media (min-width: 3000px) {
+  main { max-width: min(90vw, 2400px); padding: 32px; }
+}
+.tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--border-soft);
+  margin-bottom: 22px;
+  overflow-x: auto;
+  flex-wrap: nowrap;
+  max-width: 100%;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+}
+
+/* Sub-tabs inside the Settings panel — visually distinct from the
+   main tab bar (which is "underline" style) so the user can read at
+   a glance "I'm in Settings, looking at the Backup section." Pills
+   on a faint surface, with the active pill in the accent color.
+   On mobile the row scrolls horizontally rather than wrapping so it
+   stays scannable. */
+.settings-subtabs {
+  display: flex;
+  gap: 6px;
+  padding: 4px;
+  margin-bottom: 22px;
+  background: var(--bg-elev-2, rgba(255,255,255,.03));
+  border: 1px solid var(--border, rgba(255,255,255,.08));
+  border-radius: 10px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.settings-subtab {
+  flex: 0 0 auto;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-dim);
+  font-size: 13px;
+  font-weight: 500;
+  padding: 8px 16px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background .15s, color .15s, border-color .15s;
+  white-space: nowrap;
+}
+.settings-subtab:hover { color: var(--text); }
+.settings-subtab.on {
+  color: var(--bg);
+  background: var(--pow-green);
+  border-color: var(--pow-green);
+}
+@media (max-width: 720px) {
+  .settings-subtabs { padding: 3px; gap: 3px; }
+  .settings-subtab { font-size: 12px; padding: 7px 12px; }
+}
+
+/* Automation sub-tabs.
+   Mirror the Settings sub-tab look so the two tabs feel consistent.
+   Four buttons (Controllers / Devices / Rules / Insights) at the top
+   of the Automation pane; JS toggles the `on` class + hides sections
+   that don't match the selected group. */
+.automation-subtabs {
+  display: flex;
+  gap: 6px;
+  padding: 4px;
+  margin-bottom: 22px;
+  background: var(--bg-elev-2, rgba(255,255,255,.03));
+  border: 1px solid var(--border, rgba(255,255,255,.08));
+  border-radius: 10px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.automation-subtab {
+  flex: 0 0 auto;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-dim);
+  font-size: 13px;
+  font-weight: 500;
+  padding: 8px 16px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background .15s, color .15s, border-color .15s;
+  white-space: nowrap;
+}
+.automation-subtab:hover { color: var(--text); }
+.automation-subtab.on {
+  color: var(--bg);
+  background: var(--pow-green);
+  border-color: var(--pow-green);
+}
+@media (max-width: 720px) {
+  .automation-subtabs { padding: 3px; gap: 3px; }
+  .automation-subtab { font-size: 12px; padding: 7px 12px; }
+}
+
+/* Collapsed history list: shows the latest decision plus a button that
+   reveals the rest. Used by both Smart-charge and Excess-diversion
+   history blocks so the Automation tab doesn't dump a full day of
+   30s-tick rows on the user. */
+.history-toggle {
+  display: block;
+  width: 100%;
+  background: transparent;
+  border: 1px dashed var(--border, rgba(255,255,255,.12));
+  color: var(--text-dim);
+  padding: 7px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  margin-top: 8px;
+  font-size: 12px;
+  text-align: center;
+  transition: color .15s, border-color .15s, background .15s;
+}
+.history-toggle:hover {
+  color: var(--text);
+  border-color: var(--pow-green);
+  background: rgba(255,255,255,.02);
+}
+
+/* Controllers sub-tab: 2-column grid on wide screens so smart-charge
+   and excess-diversion sit side-by-side. Stacks on narrow screens. */
+#tab-automation[data-active-group="controllers"] {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 18px;
+}
+#tab-automation[data-active-group="controllers"] > .automation-subtabs {
+  grid-column: 1 / -1;
+  margin-bottom: 4px;
+}
+@media (min-width: 1100px) {
+  #tab-automation[data-active-group="controllers"] {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+/* Settings global search.
+   Input is full-width. The results dropdown floats over the cards
+   below — `position: absolute` so it doesn't push the page down
+   while open. Each result row is breadcrumb + label + hint snippet,
+   with the matched query highlighted via <mark>. The selected
+   result (kbd nav) gets a soft accent background; clicking jumps
+   to the corresponding card. */
+.settings-search-wrap {
+  position: relative;
+  margin-bottom: 14px;
+}
+#settings-search {
+  width: 100%;
+  padding: 10px 14px;
+  background: var(--bg-elev-2, rgba(255,255,255,.03));
+  border: 1px solid var(--border, rgba(255,255,255,.08));
+  border-radius: 10px;
+  color: var(--text);
+  font-size: 14px;
+  font-family: inherit;
+  outline: none;
+  transition: border-color .15s, background .15s;
+}
+#settings-search:focus {
+  border-color: var(--pow-green);
+  background: var(--bg-elev-3, rgba(255,255,255,.05));
+}
+#settings-search::placeholder { color: var(--text-mute); }
+
+.settings-search-results {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0; right: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background: var(--bg-elev-2, rgba(20,22,26,.98));
+  border: 1px solid var(--border, rgba(255,255,255,.10));
+  border-radius: 10px;
+  max-height: 360px;
+  overflow-y: auto;
+  z-index: 50;
+  box-shadow: 0 12px 32px rgba(0,0,0,.45);
+}
+.settings-search-result {
+  padding: 10px 14px;
+  cursor: pointer;
+  border-bottom: 1px solid var(--border-soft, rgba(255,255,255,.06));
+  transition: background .12s;
+}
+.settings-search-result:last-child { border-bottom: none; }
+.settings-search-result:hover,
+.settings-search-result.on {
+  background: rgba(74, 222, 128, .10);
+}
+.settings-search-crumb {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-mute);
+  margin-bottom: 2px;
+}
+.settings-search-label {
+  font-size: 14px;
+  color: var(--text);
+  font-weight: 500;
+}
+.settings-search-hint {
+  font-size: 12px;
+  color: var(--text-dim);
+  margin-top: 3px;
+  /* Truncate long hints to one line so the dropdown stays compact. */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.settings-search-empty {
+  padding: 14px;
+  color: var(--text-mute);
+  font-style: italic;
+  text-align: center;
+}
+.settings-search-hl {
+  background: rgba(234, 240, 68, .35);
+  color: var(--text);
+  padding: 0 2px;
+  border-radius: 2px;
+  font-weight: 600;
+}
+
+/* Pulse highlight on the row search jumped to — a brief accent flash
+   so the user's eye finds it after the smooth-scroll lands. Animation
+   restarts each jump (via reflow trick in JS). */
+@keyframes settings-search-pulse {
+  0%   { background: rgba(74, 222, 128, .25); box-shadow: 0 0 0 2px rgba(74, 222, 128, .35); }
+  100% { background: transparent; box-shadow: 0 0 0 2px transparent; }
+}
+.settings-search-jumped {
+  animation: settings-search-pulse 1.6s ease-out;
+  border-radius: 6px;
+}
+
+@media (max-width: 720px) {
+  #settings-search { font-size: 13px; padding: 9px 12px; }
+  .settings-search-result { padding: 9px 12px; }
+}
+.tab {
+  flex: 0 0 auto;
+  background: transparent;
+  border: none;
+  color: var(--text-dim);
+  font-size: 13px;
+  font-weight: 500;
+  padding: 10px 16px;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  transition: color .15s, border-color .15s;
+  text-decoration: none;
+  cursor: pointer;
+}
+.tab:hover { color: var(--text); }
+.tab.on {
+  color: var(--text);
+  border-bottom-color: var(--pow-green);
+}
+.tab-dot {
+  display: inline-block;
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  background: var(--pow-green);
+  margin-left: 6px;
+  vertical-align: middle;
+  animation: pulse 2s ease-in-out infinite;
+}
+/* The class rule above ties on specificity with the UA's [hidden]
+   { display: none } rule, and wins by source order — meaning
+   `dot.hidden = true` from JS had no visual effect, so the dot was
+   permanently visible regardless of state. Restore the intended
+   hidden behavior with a higher-specificity selector. */
+.tab-dot[hidden] { display: none; }
+
+.tab-panel {
+  display: flex; flex-direction: column; gap: 18px;
+  animation: tabFadeIn .25s ease-out;
+}
+.tab-panel[hidden] { display: none; }
+@keyframes tabFadeIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: none; }
+}
+
+/* Card hover — subtle lift, slightly brighter border. Doesn't apply on the
+   battery card (already has a glow) or on touch devices (no hover state). */
+@media (hover: hover) {
+  .kpi-card.has-accent:hover {
+    border-color: var(--card-accent, var(--pow-green));
+    transform: translateY(-1px);
+    transition: transform .15s, border-color .15s;
+  }
+}

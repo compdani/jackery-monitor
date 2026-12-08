@@ -3,13 +3,13 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"github.com/compdani/jackery-monitor/internal/num"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/compdani/jackery-monitor/internal/automation"
-	"github.com/compdani/jackery-monitor/internal/forecast"
 )
 
 type watchdogRuntime struct {
@@ -61,7 +61,7 @@ func (s *Server) watchdogEnabled(sn string, model any) (bool, string, error) {
 	}
 	for _, row := range rows {
 		if row["_legacy_table"] == "device_params" && row["key"] == "inverter_watchdog_enabled" && row["value"] != nil {
-			return forecast.Number(row, "value") != 0, "user", nil
+			return num.FloatFrom(row, "value") != 0, "user", nil
 		}
 	}
 	n, _ := model.(float64)
@@ -74,7 +74,7 @@ func (s *Server) cancelWatchdog(sn string) {
 	}
 }
 
-// Register the OFF intent before waiting on the bridge, including failed requests.
+// Register the OFF intent before waiting on the cloud, including failed requests.
 func (s *Server) watchdogUserOff(sn string) func() {
 	s.cancelAC(sn)
 	s.watchdog.mu.Lock()
@@ -125,7 +125,7 @@ func (s *Server) watchdogTick(ctx context.Context, sn string, tele map[string]an
 	if err = s.saveWatchdog(sn, state); err != nil {
 		return
 	}
-	if action != "cycle" || s.Bridge == nil {
+	if action != "cycle" || s.Cloud == nil {
 		return
 	}
 	if s.watchdog.cancels == nil {
@@ -144,7 +144,7 @@ func (s *Server) watchdogTick(ctx context.Context, sn string, tele map[string]an
 		command := func(on bool) error {
 			c, stop := context.WithTimeout(cycleCtx, 10*time.Second)
 			defer stop()
-			_, e := s.Bridge.Call(c, "set_output", map[string]any{"device_sn": sn, "port": "ac", "on": on})
+			_, e := s.Cloud.Call(c, "set_output", map[string]any{"device_sn": sn, "port": "ac", "on": on})
 			return e
 		}
 		if err := command(false); err != nil {
@@ -192,12 +192,9 @@ func (s *Server) watchdogRoutes(w http.ResponseWriter, r *http.Request, b map[st
 	if str(b, "device_sn") != "" {
 		sn = str(b, "device_sn")
 	}
-	s.mu.RLock()
-	device, _ := s.snapshot["device"].(map[string]any)
 	if sn == "" {
-		sn = str(device, "device_sn")
+		sn = s.live.activeSerial()
 	}
-	s.mu.RUnlock()
 	if sn == "" {
 		if strings.HasSuffix(r.URL.Path, "status") {
 			jsonOut(w, 200, map[string]any{"device_sn": nil, "state": nil})
@@ -217,7 +214,7 @@ func (s *Server) watchdogRoutes(w http.ResponseWriter, r *http.Request, b map[st
 	}
 	d, _ := snap["device"].(map[string]any)
 	if d == nil {
-		d = device
+		d = s.live.activeDevice()
 	}
 	s.watchdog.mu.Lock()
 	defer s.watchdog.mu.Unlock()

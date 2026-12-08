@@ -1,5 +1,5 @@
 import { useIsFocused } from 'expo-router';
-import { resetRealtimeQueries } from '../../../../web/realtime.js';
+import { resetRealtimeQueries } from '../../../../ui/src/lib/realtimeTransport.js';
 import { File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";

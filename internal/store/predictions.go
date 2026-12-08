@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/compdani/jackery-monitor/internal/forecast"
+	"github.com/compdani/jackery-monitor/internal/num"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"math"
@@ -30,11 +31,11 @@ func (s *Store) RecordForecast(sn string, made float64, predictions []forecast.R
 		if p["ts"] == nil || p["predicted_soc"] == nil {
 			continue
 		}
-		target := math.Floor(forecast.Number(p, "ts")/3600) * 3600
+		target := math.Floor(num.FloatFrom(p, "ts")/3600) * 3600
 		items = append(items, item{
 			key:    fmt.Sprintf("forecast:%s:%.0f:%.0f", sn, hour, target),
 			target: target,
-			soc:    forecast.Number(p, "predicted_soc"),
+			soc:    num.FloatFrom(p, "predicted_soc"),
 		})
 	}
 	if len(items) == 0 {
@@ -52,7 +53,7 @@ func (s *Store) RecordForecast(sn string, made float64, predictions []forecast.R
 	for _, r := range existingRows {
 		var p map[string]any
 		if json.Unmarshal([]byte(r.Payload), &p) == nil && p["predicted_soc"] != nil {
-			existing[r.Key] = forecast.Number(p, "predicted_soc")
+			existing[r.Key] = num.FloatFrom(p, "predicted_soc")
 		}
 	}
 	changed := make([]item, 0, len(items))
@@ -148,7 +149,7 @@ func (s *Store) PredictionAccuracy(sn string, o AccuracyOptions) ([]map[string]a
 		if err := json.Unmarshal([]byte(row.Payload), &p); err != nil {
 			return nil, err
 		}
-		v := forecast.Number(p, "target")
+		v := num.FloatFrom(p, "target")
 		lowTarget = math.Min(lowTarget, v)
 		highTarget = math.Max(highTarget, v)
 		eligible = append(eligible, p)
@@ -166,13 +167,13 @@ func (s *Store) PredictionAccuracy(sn string, o AccuracyOptions) ([]map[string]a
 	}
 	out := []map[string]any{}
 	for _, p := range eligible {
-		target := forecast.Number(p, "target")
+		target := num.FloatFrom(p, "target")
 		actual, ok := socAtIndexed(samples, packs, target, o.MainCapacity, o.PackCapacity)
 		if !ok {
 			continue
 		}
-		pred := forecast.Number(p, "predicted_soc")
-		out = append(out, map[string]any{"made_at": p["made_at"], "target": p["target"], "predicted_soc": pred, "actual_soc": decimal(actual), "lead_time_h": decimal((target - forecast.Number(p, "made_at")) / 3600), "error": decimal(math.Abs(actual - pred))})
+		pred := num.FloatFrom(p, "predicted_soc")
+		out = append(out, map[string]any{"made_at": p["made_at"], "target": p["target"], "predicted_soc": pred, "actual_soc": decimal(actual), "lead_time_h": decimal((target - num.FloatFrom(p, "made_at")) / 3600), "error": decimal(math.Abs(actual - pred))})
 	}
 	return out, nil
 }
@@ -230,7 +231,7 @@ func (s *Store) packPointsRange(sn string, low, high float64) ([]packPoint, erro
 		for _, item := range items {
 			pm, ok := item.(map[string]any)
 			if ok && pm["rb"] != nil {
-				sumRB += forecast.Number(pm, "rb")
+				sumRB += num.FloatFrom(pm, "rb")
 				count++
 			}
 		}
@@ -247,13 +248,13 @@ func (s *Store) packPointsRange(sn string, low, high float64) ([]packPoint, erro
 func socAt(samples, packs []map[string]any, target, mainCapacity, packCapacity float64) (float64, bool) {
 	ss := make([]socSample, 0, len(samples))
 	for _, s := range samples {
-		ts := forecast.Number(s, "ts")
+		ts := num.FloatFrom(s, "ts")
 		if s["bucket"] != nil {
-			ts = forecast.Number(s, "bucket")
+			ts = num.FloatFrom(s, "bucket")
 		}
 		for _, key := range []string{"last_battery_pct", "battery_pct", "battery_percent"} {
 			if s[key] != nil {
-				ss = append(ss, socSample{ts: ts, soc: forecast.Number(s, key)})
+				ss = append(ss, socSample{ts: ts, soc: num.FloatFrom(s, key)})
 				break
 			}
 		}
@@ -268,7 +269,7 @@ func socAt(samples, packs []map[string]any, target, mainCapacity, packCapacity f
 		if !ok {
 			continue
 		}
-		ts := forecast.Number(p, "ts")
+		ts := num.FloatFrom(p, "ts")
 		pt := byTS[ts]
 		if pt == nil {
 			pt = &packPoint{ts: ts}
@@ -277,7 +278,7 @@ func socAt(samples, packs []map[string]any, target, mainCapacity, packCapacity f
 		for _, item := range items {
 			pm, ok := item.(map[string]any)
 			if ok && pm["rb"] != nil {
-				pt.sumRB += forecast.Number(pm, "rb")
+				pt.sumRB += num.FloatFrom(pm, "rb")
 				pt.count++
 			}
 		}
@@ -398,7 +399,7 @@ func (s *Store) BackfillDailyActuals(sn string, now int64, days int, mainCapacit
 	needsWork := false
 	for _, r := range rows {
 		for _, event := range []string{"sunset", "sunrise"} {
-			ts := forecast.Number(r, event+"_ts")
+			ts := num.FloatFrom(r, event+"_ts")
 			if r["actual_"+event+"_soc_pct"] == nil && ts > 0 && ts <= float64(now) {
 				needsWork = true
 				break
@@ -422,7 +423,7 @@ func (s *Store) BackfillDailyActuals(sn string, now int64, days int, mainCapacit
 			fields := map[string]any{}
 			for _, event := range []string{"sunset", "sunrise"} {
 				key := "actual_" + event + "_soc_pct"
-				ts := forecast.Number(r, event+"_ts")
+				ts := num.FloatFrom(r, event+"_ts")
 				if r[key] != nil || ts <= 0 || ts > float64(now) {
 					continue
 				}

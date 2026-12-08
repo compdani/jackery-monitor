@@ -1,7 +1,6 @@
 /**
- * Port of the BLE UI selection / text-safety checks against the Svelte-era
- * pure helpers in ui/src/lib/ble.ts. Legacy web/ble.js is still covered by
- * test_ble_ui.cjs for the /legacy rollback shell.
+ * Port of the BLE UI selection / text-safety checks against the Svelte
+ * pure helpers in ui/src/lib/ble.ts.
  */
 import assert from 'node:assert/strict';
 import {

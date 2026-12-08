@@ -8,8 +8,9 @@ import (
 	"fmt"
 	"math"
 	"sort"
-	"strconv"
 	"strings"
+
+	numutil "github.com/compdani/jackery-monitor/internal/num"
 )
 
 type Values = map[string]any
@@ -40,20 +41,15 @@ func text(v any) string {
 	}
 	return fmt.Sprint(v)
 }
+
+// Number parses a scalar telemetry value via num.Parse, and also unwraps
+// Siseli-specific history slices (taking the latest numeric element) and
+// nested {"value"|"val"|"latest": ...} wrapper maps.
 func Number(v any) (float64, bool) {
+	if n, ok := numutil.Parse(v); ok {
+		return n, true
+	}
 	switch x := v.(type) {
-	case float64:
-		return x, !math.IsNaN(x) && !math.IsInf(x, 0)
-	case int:
-		return float64(x), true
-	case int64:
-		return float64(x), true
-	case json.Number:
-		n, e := x.Float64()
-		return n, e == nil
-	case string:
-		n, e := strconv.ParseFloat(strings.TrimSpace(x), 64)
-		return n, e == nil && !math.IsNaN(n) && !math.IsInf(n, 0)
 	case []any:
 		for i := len(x) - 1; i >= 0; i-- {
 			if n, ok := Number(x[i]); ok {

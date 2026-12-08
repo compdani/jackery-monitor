@@ -79,7 +79,7 @@ func (s *Server) modelRoutes(w http.ResponseWriter, r *http.Request) bool {
 				req.Header.Set("x-api-key", key)
 				req.Header.Set("anthropic-version", "2023-06-01")
 			}
-			client := s.AIHTTP
+			client := s.ai.HTTP
 			if client == nil {
 				client = &http.Client{Timeout: 15 * time.Second}
 			}

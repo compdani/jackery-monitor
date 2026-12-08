@@ -1,0 +1,96 @@
+/* ============== Alerts ============== */
+.alert {
+  background: var(--danger-soft);
+  border: 1px solid rgba(239,68,68,.4);
+  color: #fecaca;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+}
+
+/* ============== Footer ============== */
+footer {
+  text-align: center;
+  padding: 24px;
+  color: var(--text-mute);
+  font-size: 11px;
+  border-top: 1px solid var(--border-soft);
+  margin-top: 22px;
+}
+
+/* ============== Login overlay ============== */
+.login-overlay {
+  position: fixed; inset: 0;
+  background: rgba(8, 10, 13, .82);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  z-index: 100;
+  display: flex; align-items: center; justify-content: center;
+  padding: 20px;
+}
+.login-overlay[hidden] { display: none; }
+
+.login-card {
+  width: 100%;
+  max-width: 380px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 28px;
+  display: flex; flex-direction: column; gap: 14px;
+  box-shadow: var(--shadow-card);
+  color: var(--card-foreground, var(--text));
+}
+.dark .login-card {
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+}
+.login-brand {
+  display: flex; align-items: center; gap: 10px;
+  margin-bottom: 4px;
+}
+.login-brand h1 { font-size: 18px; }
+.login-sub {
+  margin: 0 0 8px;
+  color: var(--text-dim);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.field { display: flex; flex-direction: column; gap: 6px; }
+.field-label {
+  font-size: 11px;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  font-weight: 500;
+}
+.field input,
+.field select {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 14px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  outline: none;
+  transition: border-color .15s;
+}
+.field input:focus,
+.field select:focus { border-color: var(--pow-green); }
+
+.login-error {
+  background: var(--danger-soft);
+  border: 1px solid rgba(239,68,68,.35);
+  color: #fecaca;
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.login-foot {
+  margin: 6px 0 0;
+  font-size: 11px;
+  color: var(--text-mute);
+  text-align: center;
+}

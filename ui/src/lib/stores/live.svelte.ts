@@ -1,7 +1,6 @@
 import { api, apiPost } from '../api';
+import { PendingMap } from '../pending.svelte';
 import type { CloudDevice, FleetDevice, StatusSnapshot, TabName, Telemetry } from '../types';
-
-export type PendingToggle = { expected: boolean; until: number };
 
 /** Shared live dashboard state — mirrors the legacy applyStatus globals. */
 class LiveStore {
@@ -15,7 +14,8 @@ class LiveStore {
   alertMessage = $state('');
   alertVisible = $state(false);
   activeTab = $state<TabName>('live');
-  pendingToggles = $state<Record<string, PendingToggle>>({});
+  /** Optimistic output-port states (expected on/off) for the viewed device, 30 s expiry. */
+  readonly pendingOutputs = new PendingMap<boolean>();
   automationDot = $state(false);
 
   #energyListeners = new Set<() => void>();
@@ -165,7 +165,7 @@ class LiveStore {
     this.#pendingViewSwitch = { id: String(deviceId), until: Date.now() + 8000 };
     this.setDeviceSwitching(true);
     this.selectedDeviceId = String(deviceId);
-    this.pendingToggles = {};
+    this.pendingOutputs.clear();
     this.status = this.#shellStatusForSwitch(String(deviceId));
 
     const nextSn =
@@ -222,17 +222,12 @@ class LiveStore {
     }
     const sn = this.status?.device?.device_sn;
     if (!sn) return false;
-    this.pendingToggles = {
-      ...this.pendingToggles,
-      [port]: { expected: on, until: Date.now() + 30_000 },
-    };
+    this.pendingOutputs.set(port, on, 30_000);
     try {
       await apiPost('/set_output', { device_sn: sn, port, on });
       return true;
     } catch (err) {
-      const next = { ...this.pendingToggles };
-      delete next[port];
-      this.pendingToggles = next;
+      this.pendingOutputs.delete(port);
       this.showAlert(err instanceof Error ? err.message : 'Output command failed');
       return false;
     }
@@ -241,8 +236,8 @@ class LiveStore {
   portState(port: string): boolean | null {
     const t = this.status?.telemetry;
     if (!t) return null;
-    const pending = this.pendingToggles[port];
-    if (pending && pending.until > Date.now()) return pending.expected;
+    const pending = this.pendingOutputs.get(port);
+    if (pending !== undefined) return pending;
     const v = t[`${port}_on` as keyof Telemetry];
     if (v === true) return true;
     if (v === false) return false;
@@ -250,13 +245,7 @@ class LiveStore {
   }
 
   clearPendingIfCaughtUp(port: string, actual: boolean | null | undefined) {
-    const pending = this.pendingToggles[port];
-    if (!pending) return;
-    if (actual === pending.expected || pending.until <= Date.now()) {
-      const next = { ...this.pendingToggles };
-      delete next[port];
-      this.pendingToggles = next;
-    }
+    this.pendingOutputs.settle(port, (expected) => actual === expected);
   }
 }
 

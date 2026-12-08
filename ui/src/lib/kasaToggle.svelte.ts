@@ -1,5 +1,6 @@
 import { api, apiPost } from './api';
 import { live } from './stores/live.svelte';
+import { PendingMap } from './pending.svelte';
 
 /** Reactive Kasa plug toggle bound to a controller config endpoint. */
 export function createKasaPlugToggle(opts: {
@@ -11,10 +12,10 @@ export function createKasaPlugToggle(opts: {
   let isOn = $state(false);
   let stateLabel = $state('—');
   let warn = $state(false);
-  let pending = $state(false);
   let title = $state('');
   let host = $state<string | null>(null);
-  let busy = false;
+  /** The requested on/off state while a toggle is in flight (shared pending helper). */
+  const inflight = new PendingMap<boolean>();
 
   async function readHost() {
     const deviceSn = live.activeDeviceSn();
@@ -51,7 +52,7 @@ export function createKasaPlugToggle(opts: {
       warn = false;
       title = `Plug ${h} · ${opts.controllerName} ${mode}`;
     }
-    if (!busy) {
+    if (!inflight.has('toggle')) {
       try {
         const st = await api<{ is_on?: boolean }>(
           `/kasa/status?host=${encodeURIComponent(h)}`,
@@ -66,22 +67,19 @@ export function createKasaPlugToggle(opts: {
   }
 
   async function toggle() {
-    if (busy || !host) return;
+    if (inflight.has('toggle') || !host) return;
     const wantOn = !isOn;
-    busy = true;
-    pending = true;
+    inflight.set('toggle', wantOn);
     stateLabel = wantOn ? 'ON…' : 'OFF…';
     try {
       await apiPost('/kasa/test', { host, on: wantOn });
       isOn = wantOn;
       stateLabel = wantOn ? 'ON' : 'OFF';
-      pending = false;
+      inflight.delete('toggle');
       warn = false;
-      busy = false;
       void refresh();
     } catch (e) {
-      busy = false;
-      pending = false;
+      inflight.delete('toggle');
       await refresh().catch(() => {});
       warn = true;
       title = `Last toggle failed: ${e instanceof Error ? e.message : e}\nClick to retry.`;
@@ -102,7 +100,7 @@ export function createKasaPlugToggle(opts: {
       return warn;
     },
     get pending() {
-      return pending;
+      return inflight.has('toggle');
     },
     get title() {
       return title;

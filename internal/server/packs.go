@@ -49,10 +49,10 @@ func (s *Server) packRoutes(w http.ResponseWriter, r *http.Request) bool {
 	out["packs"] = packs
 	fresh, _ := strconv.ParseBool(r.URL.Query().Get("fresh"))
 	if fresh {
-		if s.Bridge == nil {
+		if s.Cloud == nil {
 			out["error"] = "device backend unavailable"
 		} else {
-			result, err := s.Bridge.Call(r.Context(), "get_battery_packs", map[string]any{"device_sn": sn})
+			result, err := s.Cloud.Call(r.Context(), "get_battery_packs", map[string]any{"device_sn": sn})
 			if err != nil {
 				out["error"] = err.Error()
 			} else {

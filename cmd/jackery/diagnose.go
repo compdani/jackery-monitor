@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/compdani/jackery-monitor/internal/bridge"
+	"github.com/compdani/jackery-monitor/internal/jackery"
 	"github.com/compdani/jackery-monitor/internal/store"
 	"github.com/pocketbase/pocketbase"
 	"github.com/spf13/cobra"
@@ -13,11 +13,11 @@ import (
 )
 
 func diagnoseCommand(app *pocketbase.PocketBase) *cobra.Command {
-	return diagnosticCommand(app, func(creds map[string]any) *bridge.Cloud {
-		return &bridge.Cloud{Email: fmtString(creds["email"]), Password: fmtString(creds["password"]), Region: fmtString(creds["region"])}
+	return diagnosticCommand(app, func(creds map[string]any) *jackery.Cloud {
+		return &jackery.Cloud{Email: fmtString(creds["email"]), Password: fmtString(creds["password"]), Region: fmtString(creds["region"])}
 	})
 }
-func diagnosticCommand(app *pocketbase.PocketBase, factory func(map[string]any) *bridge.Cloud) *cobra.Command {
+func diagnosticCommand(app *pocketbase.PocketBase, factory func(map[string]any) *jackery.Cloud) *cobra.Command {
 	var devices bool
 	cmd := &cobra.Command{Use: "diagnose", Short: "Explicit Jackery login/device diagnostic using saved encrypted credentials", RunE: func(cmd *cobra.Command, args []string) error {
 		key, err := store.ReadExistingKey(os.Getenv("JACKERY_AT_REST_KEY_FILE"))
@@ -34,7 +34,7 @@ func diagnosticCommand(app *pocketbase.PocketBase, factory func(map[string]any) 
 		}
 		c := factory(creds)
 		defer c.Close()
-		c.TLSConfig, err = bridge.TLSFromCA(os.Getenv("JACKERY_MQTT_CA_FILE"))
+		c.TLSConfig, err = jackery.TLSFromCA(os.Getenv("JACKERY_MQTT_CA_FILE"))
 		if err != nil {
 			return err
 		}

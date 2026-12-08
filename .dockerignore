@@ -6,11 +6,6 @@ __pycache__
 .gitignore
 .DS_Store
 *.zip
-python/*.sh
-python/com.jackery.bridge.plist
-python/docker-compose.yml
-python/tests
-python/scripts
 README.md
 # UI deps / sources are built in the Node stage; don't send host node_modules.
 ui/node_modules
@@ -18,7 +13,5 @@ ui/.svelte-kit
 web/next
 mobile
 tests
-.pytest_cache
-.ruff_cache
 .cursor
 docs

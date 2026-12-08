@@ -1,0 +1,528 @@
+/* ============== KPI cards ============== */
+.kpi-card { display: flex; flex-direction: column; gap: 6px; }
+.kpi-value {
+  font-family: var(--font-mono);
+  font-size: 34px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.1;
+  display: flex; align-items: baseline;
+  letter-spacing: -0.02em;
+  transition: color .25s;
+}
+.kpi-value small { font-size: 13px; color: var(--text-dim); margin-left: 6px; font-family: var(--font-sans); font-weight: 400; }
+.kpi-value.alt { color: var(--accent-2); }
+
+/* Brief amber pulse whenever a KPI value changes — adds the "live" feel
+   without being noisy. JS toggles .changed for ~600ms. */
+.kpi-value.changed > span:first-child { animation: valuePulse .6s ease-out; }
+@keyframes valuePulse {
+  0%   { color: var(--accent-3); text-shadow: 0 0 16px rgba(251,191,36,.5); }
+  100% { color: inherit; text-shadow: none; }
+}
+
+.kpi-sub { font-size: 12px; color: var(--text-dim); margin-top: 2px; }
+.kpi-sub .lbl { color: var(--text-mute); margin-right: 2px; text-transform: uppercase; font-size: 10px; letter-spacing: .05em; }
+
+.kpi-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  align-items: end;
+}
+.kpi-row.panels { grid-template-columns: repeat(3, 1fr); }
+.kpi-row .kpi-value { font-size: 26px; }
+
+/* Cost savings row inside the TODAY (Live) and Lifetime (Energy) cards.
+   Three numbers in a row: solar savings (green), grid cost (red),
+   and the net (highlighted). Hidden if the cost plan can't be loaded. */
+.savings-row {
+  display: flex; align-items: baseline; gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+}
+.savings-row .sav-pos { color: var(--pow-green); }
+.savings-row .sav-neg { color: #ef4444; }
+.savings-row .sav-net { color: var(--text); margin-left: auto; }
+.savings-row .sav-sep { color: var(--text-mute); font-weight: 400; }
+
+/* Per-expansion-battery list. One row per pack with a small SOC bar +
+   numeric SOC + flow indicator + temp + last-6-of-SN tag. The "Main"
+   row at the top shows the derived standalone SOC for the host unit. */
+.battery-packs-list {
+  display: flex; flex-direction: column; gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+.pack-row {
+  display: grid;
+  grid-template-columns: 24px 1fr 56px 64px 48px 80px;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 4px;
+  border-radius: 6px;
+}
+.pack-row:hover { background: var(--card-bg-hover, rgba(255,255,255,.02)); }
+.pack-idx { color: var(--text-mute); text-align: center; font-weight: 600; }
+/* Main row keeps the same grid as pack rows so columns line up exactly;
+   only the star icon is tinted to mark it visually. */
+.pack-row-main .pack-idx { color: var(--accent-2); }
+.pack-bar {
+  height: 8px; border-radius: 4px;
+  background: var(--border);
+  overflow: hidden;
+}
+.pack-bar-fill {
+  display: block; height: 100%;
+  background: linear-gradient(90deg, var(--accent-3), var(--pow-green));
+  transition: width .4s ease;
+}
+.pack-soc { font-weight: 700; text-align: right; }
+.pack-soc small { color: var(--text-mute); font-weight: 400; margin-left: 1px; }
+.pack-flow { text-align: right; font-size: 12px; }
+.pack-flow.flow-in   { color: var(--pow-green); }
+.pack-flow.flow-out  { color: #ef4444; }
+.pack-flow.flow-idle { color: var(--text-mute); }
+.pack-temp { color: var(--text-mute); font-size: 12px; text-align: right; }
+.pack-temp-fault {
+  color: #f59e0b;
+  font-weight: 600;
+  cursor: help;
+  border-bottom: 1px dotted currentColor;
+}
+.pack-sn { color: var(--text-mute); font-size: 11px; text-align: right; }
+@media (max-width: 720px) {
+  /* 6 fixed columns (~350px min) overflow a phone card. Collapse to
+     a 3-col grid that wraps: idx | bar | soc, then flow / temp / sn. */
+  .pack-row {
+    grid-template-columns: 24px minmax(0, 1fr) auto;
+    gap: 6px 8px;
+  }
+  .pack-bar { min-width: 0; }
+  .pack-flow { grid-column: 2; text-align: left; font-size: 11px; }
+  .pack-temp { grid-column: 3; font-size: 11px; }
+  .pack-sn { grid-column: 2 / -1; text-align: left; }
+}
+
+/* Smart-charge: current plan card + decision history. Compact, mono
+   for numbers so the columns line up. */
+.sc-current-plan {
+  margin-top: 16px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, .02);
+}
+.sc-plan-header {
+  display: flex; align-items: baseline; gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.sc-plan-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px 16px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+.sc-plan-grid > div {
+  display: flex; justify-content: space-between; gap: 8px;
+  padding: 4px 0;
+  border-bottom: 1px dashed var(--border);
+}
+.sc-lbl { color: var(--text-mute); }
+.sc-action {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+}
+.sc-act-on   { background: rgba(74,222,128,.15);  color: var(--pow-green); }
+.sc-act-off  { background: rgba(239,68,68,.15);   color: #ef4444; }
+.sc-act-skip { background: rgba(148,163,184,.15); color: var(--text-mute); }
+.sc-mode    { color: var(--text-mute); font-size: 12px; font-family: var(--font-mono); }
+.sc-reason  { color: var(--text); font-size: 13px; }
+.sc-history {
+  display: flex; flex-direction: column; gap: 4px;
+  font-size: 12px; font-family: var(--font-mono);
+  /* Cap height so a busy week of decisions doesn't push every other
+     panel off the screen; scroll inside the list instead. */
+  max-height: 420px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+/* Slim scrollbar that matches the dark theme — full-width default scrollbars
+   are visually loud against the otherwise dense decision rows. */
+.sc-history::-webkit-scrollbar { width: 6px; }
+.sc-history::-webkit-scrollbar-thumb {
+  background: var(--bg-elev-2); border-radius: 3px;
+}
+.sc-history::-webkit-scrollbar-thumb:hover { background: var(--border); }
+
+.sc-row {
+  display: grid;
+  /* First column (timestamp) was 140px — wide enough for full datetimes
+     but they wrap on narrow screens. Now the formatter emits short
+     strings ("11:54 AM", "Yesterday 11:54 AM", "Apr 30, 11:54 AM") and
+     auto-sizes to whichever is widest in the current view. nowrap on
+     .sc-when keeps multi-line wrapping from re-introducing the issue. */
+  grid-template-columns: auto 56px 56px auto 1fr;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 4px;
+}
+.sc-row:hover { background: rgba(255,255,255,.02); }
+.sc-row .sc-when   { color: var(--text-mute); white-space: nowrap; }
+.sc-row .sc-pred   { color: var(--text-dim); white-space: nowrap; }
+.sc-row .sc-reason { color: var(--text-mute); white-space: nowrap;
+                     overflow: hidden; text-overflow: ellipsis; }
+.sc-detail-btn {
+  margin-left: auto;
+  padding: 2px 8px;
+  font-size: 11px;
+}
+.sc-detail-panel {
+  margin: 4px 0 8px 6px;
+  padding: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-sans);
+  font-size: 13px;
+}
+.dd-actions { margin-bottom: 12px; display: flex; justify-content: flex-end; }
+.dd-section { margin-bottom: 16px; }
+.dd-section h4 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-dim);
+}
+.dd-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 4px 16px;
+}
+.dd-field {
+  display: flex; justify-content: space-between; gap: 12px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border-soft);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.dd-key { color: var(--text-mute); }
+.dd-val { color: var(--text); text-align: right; }
+.dd-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.dd-table th {
+  text-align: left;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-mute);
+  font-weight: 500;
+  text-transform: uppercase;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+.dd-table td {
+  padding: 3px 8px;
+  border-bottom: 1px solid var(--border-soft);
+  color: var(--text);
+}
+.sc-narration {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-dim);
+  padding: 4px 6px 8px 32px;
+  border-left: 2px solid var(--accent-2);
+  margin-left: 6px;
+  margin-bottom: 4px;
+  font-style: italic;
+}
+
+.sc-analytics {
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: rgba(56, 189, 248, .07);
+  border: 1px solid rgba(56, 189, 248, .25);
+  border-radius: 6px;
+}
+.sc-ana-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 6px 16px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+.sc-ana-grid > div {
+  display: flex; justify-content: space-between; gap: 8px;
+}
+
+/* Logs → Debug panel: compact tables for ad-hoc data inspection */
+.debug-buttons {
+  display: flex; flex-wrap: wrap; gap: 8px;
+  margin-bottom: 12px;
+}
+.debug-output {
+  display: flex; flex-direction: column; gap: 16px;
+  margin-top: 12px;
+}
+.dbg-block {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, .02);
+}
+.dbg-block h3 {
+  margin: 0 0 10px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.dbg-block h3 small { font-weight: 400; margin-left: 6px; }
+.dbg-summary {
+  display: flex; flex-direction: column; gap: 4px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+.dbg-table-wrap { overflow-x: auto; max-height: 400px; }
+.dbg-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.dbg-table th, .dbg-table td {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+.dbg-table th {
+  position: sticky; top: 0;
+  background: var(--card);
+  color: var(--text-mute);
+  font-weight: 600;
+}
+.dbg-table tr:hover { background: color-mix(in srgb, var(--foreground) 4%, transparent); }
+.dbg-pre {
+  background: color-mix(in srgb, var(--foreground) 6%, var(--background));
+  padding: 10px;
+  border-radius: 4px;
+  font-size: 11px;
+  max-height: 400px;
+  overflow: auto;
+  margin: 0;
+}
+
+/* AI insights / Claude advisor panel on Automation tab */
+.alg-badge {
+  display: inline-block;
+  background: var(--accent-2);
+  color: #0c111c;
+  padding: 1px 8px;
+  border-radius: 10px;
+  font-size: 11px;
+  font-weight: 700;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+.alg-summary {
+  font-size: 13px;
+  margin: 8px 0 14px;
+  padding: 10px 12px;
+  background: rgba(56, 189, 248, .07);
+  border-left: 3px solid var(--accent-2);
+  border-radius: 4px;
+}
+.alg-suggestions { display: flex; flex-direction: column; gap: 10px; }
+.alg-card {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, .02);
+}
+.alg-card.alg-anomaly { border-color: rgba(245, 158, 11, .35); }
+.alg-card.alg-sev-warn { background: rgba(245, 158, 11, .06); }
+.alg-card-head {
+  display: flex; gap: 10px; align-items: baseline;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+.alg-target {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  color: var(--text);
+}
+.alg-when { color: var(--text-mute); margin-left: auto; }
+.alg-conf {
+  padding: 1px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.alg-conf-high { background: rgba(74, 222, 128, .15); color: var(--pow-green); }
+.alg-conf-medium { background: rgba(251, 191, 36, .15); color: #fbbf24; }
+.alg-conf-low { background: rgba(148, 163, 184, .15); color: var(--text-mute); }
+.alg-sev-tag {
+  padding: 1px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  background: rgba(245, 158, 11, .15);
+  color: #fbbf24;
+  text-transform: uppercase;
+}
+.alg-change-line {
+  font-family: var(--font-mono);
+  font-size: 16px;
+  margin: 6px 0 10px;
+  display: flex; gap: 12px; align-items: baseline;
+}
+.alg-num-old { color: var(--text-mute); text-decoration: line-through; }
+.alg-arrow { color: var(--text-mute); }
+.alg-num-new { color: var(--pow-green); font-weight: 700; }
+.alg-reasoning {
+  font-size: 13px;
+  color: var(--text-dim);
+  line-height: 1.4;
+  margin-bottom: 10px;
+}
+.alg-actions { display: flex; gap: 8px; }
+
+.alg-ack-all {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 8px 12px;
+  background: var(--bg-elev-2);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 13px; color: var(--text-dim);
+}
+
+.alg-changes { margin-top: 14px; }
+.alg-change-row {
+  display: grid;
+  grid-template-columns: 160px 200px 80px 20px 80px 1fr;
+  gap: 10px;
+  padding: 6px 4px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.alg-change-row .alg-when { color: var(--text-mute); margin-left: 0; }
+.alg-change-row .alg-reasoning {
+  margin: 0; color: var(--text-mute); font-size: 11px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+/* TOU rate slot editor in Settings. One row per slot, with the
+   start-end window read-only (utility-defined) and the rate editable. */
+.cost-tou-slots {
+  display: flex; flex-direction: column; gap: 6px;
+  max-width: 420px;
+}
+.cost-tou-slot {
+  display: grid;
+  grid-template-columns: 110px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--bg-elev-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 12px;
+}
+.cost-tou-slot .slot-time {
+  font-family: var(--font-mono);
+  color: var(--text-dim);
+}
+.cost-tou-slot .slot-rate {
+  width: 90px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+  padding: 4px 6px;
+  font-family: var(--font-mono);
+}
+.cost-tou-slot .slot-rate:focus { outline: 1px solid var(--pow-green); }
+.cost-tou-slot .slot-label {
+  color: var(--text-mute);
+  text-transform: uppercase;
+  font-size: 10px;
+  letter-spacing: 0.05em;
+}
+
+/* "Keep screen on" toggle row in Settings. Compact, single-line. */
+.keep-awake-row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 12px;
+  background: var(--bg-elev-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+.keep-awake-row input[type="checkbox"] {
+  cursor: pointer;
+  accent-color: var(--pow-green);
+}
+.keep-awake-row .hint { margin-left: auto; }
+
+/* Temperature unit (°C / °F) pill picker on the Settings tab.
+   Mirrors the keep-awake-row visually so the Display section reads
+   as a coherent pair of preferences. */
+.temp-unit-row {
+  display: flex; align-items: center; gap: 12px;
+  padding: 8px 12px;
+  background: var(--bg-elev-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  user-select: none;
+}
+.temp-unit-pills { margin-left: auto; display: inline-flex; gap: 4px; }
+.temp-pill {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  padding: 4px 12px;
+  border-radius: 4px;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background .15s, color .15s, border-color .15s;
+  font-family: var(--font-mono);
+}
+.temp-pill:hover { color: var(--text); }
+.temp-pill.on {
+  background: rgba(74, 222, 128, .12);
+  border-color: var(--pow-green);
+  color: var(--pow-green);
+}
+
+/* Raw cloud-properties dump on the Device tab. Shown collapsed by
+   default; clicking "Show" expands it. */
+.raw-props {
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--bg-elev-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--text-dim);
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}

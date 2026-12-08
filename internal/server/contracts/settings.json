@@ -6,7 +6,7 @@
     "min": 1,
     "max": 300,
     "label": "Server poll interval (s)",
-    "hint": "How often the dashboard polls the bridge. The bridge has MQTT push from the device, so 1-2s is fine for snappy UI."
+    "hint": "How often the dashboard polls the server. The Jackery cloud client has MQTT push from the device, so 1-2s is fine for snappy UI."
   },
   "cloud_poll_interval_s": {
     "env": "CLOUD_POLL_INTERVAL_S",
@@ -15,7 +15,7 @@
     "min": 5,
     "max": 600,
     "label": "Cloud poll interval (s)",
-    "hint": "How often the bridge polls the Jackery cloud. Lower = fresher data on fields not covered by MQTT (battery %, port states, AC/car input split), but more API calls. Tokens are JWTs valid ~30 days; a single login serves many polls, so this knob is purely a freshness-vs-API-load tradeoff. MQTT pushes update ip/op/temp every 2-3s independent of this, so the live power flow stays fresh regardless."
+    "hint": "How often the server polls the Jackery cloud. Lower = fresher data on fields not covered by MQTT (battery %, port states, AC/car input split), but more API calls. Tokens are JWTs valid ~30 days; a single login serves many polls, so this knob is purely a freshness-vs-API-load tradeoff. MQTT pushes update ip/op/temp every 2-3s independent of this, so the live power flow stays fresh regardless."
   },
   "siseli_poll_interval_s": {
     "env": "SISELI_POLL_INTERVAL_S",
@@ -33,7 +33,7 @@
     "min": 10,
     "max": 600,
     "label": "Session-contested cooldown (s)",
-    "hint": "How long the bridge waits before reclaiming the session after the phone app logs in."
+    "hint": "How long the server waits before reclaiming the session after the phone app logs in."
   },
   "inverter_trip_recovery_min_w": {
     "env": "INVERTER_TRIP_RECOVERY_MIN_W",

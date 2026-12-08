@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"github.com/compdani/jackery-monitor/internal/forecast"
+	"github.com/compdani/jackery-monitor/internal/num"
 )
 
 func plane(raw map[string]any) (forecast.Plane, bool) {
@@ -12,7 +13,7 @@ func plane(raw map[string]any) (forecast.Plane, bool) {
 			return forecast.Plane{}, false
 		}
 	}
-	return forecast.ValidatePlane(forecast.Number(raw, "declination"), forecast.Number(raw, "azimuth"), forecast.Number(raw, "kwp"))
+	return forecast.ValidatePlane(num.FloatFrom(raw, "declination"), num.FloatFrom(raw, "azimuth"), num.FloatFrom(raw, "kwp"))
 }
 func (p PocketWeatherStore) Plane(sn string) (forecast.Plane, bool, error) {
 	raw, err := p.Store.Get("settings", "solar_plane:"+sn)

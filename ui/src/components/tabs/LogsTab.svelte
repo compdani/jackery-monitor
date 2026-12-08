@@ -263,7 +263,7 @@
       </div>
     </div>
     <p class="hint" style="margin:6px 0 12px">
-      Recent activity from the bridge — login, polling, MQTT, session contests. Most recent at the
+      Recent activity from the Jackery cloud client — login, polling, MQTT, session contests. Most recent at the
       top.
     </p>
     {#if error}

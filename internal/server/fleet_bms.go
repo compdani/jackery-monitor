@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"github.com/compdani/jackery-monitor/internal/num"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -36,8 +37,8 @@ func (s *Server) bmsInit() *bmsRuntime {
 	rt := &s.fleet.bms
 	rt.once.Do(func() {
 		rt.reg = ble.NewBmsRegistry(bmsStore{settingsDoc{s, "bms_devices"}})
-		rt.poller = &ble.Poller{Adapter: s.BLEAdapter}
-		rt.sessions = ble.NewSessions(s.BLEAdapter, filepath.Join(s.Store.App.DataDir(), "ble_captures"))
+		rt.poller = &ble.Poller{Adapter: s.FleetIO.BLE}
+		rt.sessions = ble.NewSessions(s.FleetIO.BLE, filepath.Join(s.Store.App.DataDir(), "ble_captures"))
 		rt.live, rt.wake = map[string]ble.Reading{}, make(chan struct{}, 1)
 	})
 	return rt
@@ -142,9 +143,9 @@ func (s *Server) bmsRoutes(w http.ResponseWriter, r *http.Request, b map[string]
 	switch {
 	case p == "/api/bms/scan" && (m == "GET" || m == "POST"):
 		seconds := 8.0
-		if v, ok := numberArg(b["seconds"]); ok {
+		if v, ok := num.Parse(b["seconds"]); ok {
 			seconds = v
-		} else if v, ok := numberArg(r.URL.Query().Get("seconds")); ok {
+		} else if v, ok := num.Parse(r.URL.Query().Get("seconds")); ok {
 			seconds = v
 		}
 		seconds = max(1, min(seconds, 15))
@@ -178,7 +179,7 @@ func (s *Server) bmsRoutes(w http.ResponseWriter, r *http.Request, b map[string]
 	case p == "/api/bms/saved" && m == "POST":
 		opts := ble.BmsUpsertOpts{Alias: strings.TrimSpace(str(b, "alias"))}
 		if raw, ok := b["capacity_wh"]; ok && raw != nil && raw != "" {
-			v, ok := numberArg(raw)
+			v, ok := num.Parse(raw)
 			if !ok || v != float64(int(v)) {
 				fail(w, 400, "capacity_wh must be an integer")
 				return true

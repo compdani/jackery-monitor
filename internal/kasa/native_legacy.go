@@ -9,6 +9,8 @@ import (
 	"net"
 	"strings"
 	"time"
+
+	"github.com/compdani/jackery-monitor/internal/num"
 )
 
 // Legacy TP-Link Smart Home protocol (HS1xx / KP1xx non-"M" plugs): JSON
@@ -97,10 +99,10 @@ func (d *legacyDevice) Update(ctx context.Context) error {
 	d.power = nil
 	if em, ok := resp["emeter"].(map[string]any); ok {
 		if rt, ok := em["get_realtime"].(map[string]any); ok {
-			if v, ok := toFloat(rt["power_mw"]); ok {
+			if v, ok := num.Float(rt["power_mw"]); ok {
 				w := v / 1000.0
 				d.power = &w
-			} else if v, ok := toFloat(rt["power"]); ok {
+			} else if v, ok := num.Float(rt["power"]); ok {
 				d.power = &v
 			}
 		}
@@ -143,25 +145,12 @@ func (d *legacyDevice) DeviceType() string {
 	return "Unknown"
 }
 func (d *legacyDevice) IsOn() bool {
-	if v, ok := toFloat(d.sys["relay_state"]); ok {
+	if v, ok := num.Float(d.sys["relay_state"]); ok {
 		return v != 0
 	}
 	return false
 }
 func (d *legacyDevice) PowerW() *float64 { return d.power }
-
-func toFloat(v any) (float64, bool) {
-	switch x := v.(type) {
-	case float64:
-		return x, true
-	case int:
-		return float64(x), true
-	case json.Number:
-		f, err := x.Float64()
-		return f, err == nil
-	}
-	return 0, false
-}
 
 // discoverLegacy broadcasts a get_sysinfo query on UDP 9999.
 func discoverLegacy(ctx context.Context, timeout time.Duration, target string) (map[string]*legacyDevice, error) {

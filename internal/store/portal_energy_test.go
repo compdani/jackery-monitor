@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"fmt"
+	numutil "github.com/compdani/jackery-monitor/internal/num"
 	"github.com/pocketbase/dbx"
 	"math"
 	"reflect"
@@ -23,7 +24,7 @@ func TestForecastHourlyRollupPreservesTelemetry(t *testing.T) {
 		{"ts": start + 3900, "solar_input_w": 0.0},
 		{"ts": start + 4200}, // no solar reading at the end of this interval
 	} {
-		if err := s.Put("samples", SampleKey(sn, num(row["ts"])), sn, row); err != nil {
+		if err := s.Put("samples", SampleKey(sn, numutil.FloatFrom(row, "ts")), sn, row); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -62,14 +63,14 @@ func TestPortalProductionOverridesSolarOnlyAndReconciles(t *testing.T) {
 			t.Fatal(err)
 		}
 		totals := EnergyTotals(minutes, start+3600, 0)["lifetime"].(map[string]any)
-		if math.Abs(num(totals["solar_wh"])-(wh+99)) > 1e-8 || num(totals["input_wh"]) != 62 || num(totals["output_wh"]) != 93 {
+		if math.Abs(numutil.FloatFrom(totals, "solar_wh")-(wh+99)) > 1e-8 || numutil.FloatFrom(totals, "input_wh") != 62 || numutil.FloatFrom(totals, "output_wh") != 93 {
 			t.Fatal(totals)
 		}
 		if minutes[0]["last_battery_pct"] != 49.0 {
 			t.Fatal(minutes[0])
 		}
 		tail, err := s.EnergyMinutes("siseli:99", start+900)
-		if err != nil || math.Abs(num(tail[0]["solar_wh"])-wh/30) > 1e-8 {
+		if err != nil || math.Abs(numutil.FloatFrom(tail[0], "solar_wh")-wh/30) > 1e-8 {
 			t.Fatal(tail, err)
 		}
 	}
@@ -90,11 +91,11 @@ func TestCloudCadenceAndMinuteBoundaryIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	daily := EnergyDaily(minutes, 0)
-	if len(daily) != 2 || num(daily[0]["charged_kwh"]) != 0.01 || num(daily[1]["charged_kwh"]) != 0.02 {
+	if len(daily) != 2 || numutil.FloatFrom(daily[0], "charged_kwh") != 0.01 || numutil.FloatFrom(daily[1], "charged_kwh") != 0.02 {
 		t.Fatal(daily)
 	}
 	totals := EnergyTotals(minutes, start+400, 0)["lifetime"].(map[string]any)
-	if math.Abs(num(totals["input_wh"])-30.2) > 1e-8 {
+	if math.Abs(numutil.FloatFrom(totals, "input_wh")-30.2) > 1e-8 {
 		t.Fatal(totals)
 	}
 }
@@ -116,14 +117,14 @@ func TestMaterializedEnergyReconcilesPortalRevision(t *testing.T) {
 			t.Fatal(err)
 		}
 		totals := EnergyTotals(summary, start+3600, 0)["lifetime"].(map[string]any)
-		if math.Abs(num(totals["solar_wh"])-wh) > 1e-8 || math.Abs(num(totals["input_wh"])-30) > 1e-8 {
+		if math.Abs(numutil.FloatFrom(totals, "solar_wh")-wh) > 1e-8 || math.Abs(numutil.FloatFrom(totals, "input_wh")-30) > 1e-8 {
 			t.Fatal(totals)
 		}
 		daily, err := s.EnergyDailySummary("siseli:99", 0, 0)
 		if err != nil || len(daily) != 1 {
 			t.Fatal(daily, err)
 		}
-		if num(daily[0]["solar_kwh"]) != math.RoundToEven(wh/10)/100 {
+		if numutil.FloatFrom(daily[0], "solar_kwh") != math.RoundToEven(wh/10)/100 {
 			t.Fatal(daily)
 		}
 	}
@@ -146,7 +147,7 @@ func TestHourlyIncrementalRollupsMatchColdRebuild(t *testing.T) {
 			t.Fatal(err)
 		}
 		a := EnergyTotals(incremental, start+10000, 0)["lifetime"].(map[string]any)
-		if i == 1 && math.Abs(num(a["input_wh"])-360) > 1e-8 {
+		if i == 1 && math.Abs(numutil.FloatFrom(a, "input_wh")-360) > 1e-8 {
 			t.Fatal(a)
 		}
 		if err := s.Delete("settings", "energy_ready:"+sn); err != nil {
@@ -157,7 +158,7 @@ func TestHourlyIncrementalRollupsMatchColdRebuild(t *testing.T) {
 			t.Fatal(err)
 		}
 		b := EnergyTotals(cold, start+10000, 0)["lifetime"].(map[string]any)
-		if math.Abs(num(a["input_wh"])-num(b["input_wh"])) > 1e-8 {
+		if math.Abs(numutil.FloatFrom(a, "input_wh")-numutil.FloatFrom(b, "input_wh")) > 1e-8 {
 			t.Fatal(i, a, b)
 		}
 	}
@@ -182,8 +183,8 @@ func TestHistoricalTimezoneDaysAndDSTOffsets(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, r := range rows {
-		stamp := time.Unix(int64(num(r["ts"])), 0).UTC().Format(time.RFC3339)
-		if int(num(r["utc_offset_s"])) != cases[stamp] {
+		stamp := time.Unix(int64(numutil.FloatFrom(r, "ts")), 0).UTC().Format(time.RFC3339)
+		if int(numutil.FloatFrom(r, "utc_offset_s")) != cases[stamp] {
 			t.Fatal(stamp, r)
 		}
 	}
@@ -193,7 +194,7 @@ func TestHistoricalTimezoneDaysAndDSTOffsets(t *testing.T) {
 	}
 	dates := map[string]float64{}
 	for _, day := range days {
-		dates[text(day["date"])] = num(day["consumed_kwh"])
+		dates[text(day["date"])] = numutil.FloatFrom(day, "consumed_kwh")
 	}
 	if dates["2026-01-14"] != 1 || dates["2026-07-15"] != 1 || dates["2026-03-08"] != 2 || dates["2026-11-01"] != 2 {
 		t.Fatal(dates)
@@ -232,7 +233,7 @@ func TestEnergyBackfillResumesAndIdenticalProductionDoesNotDirty(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if num(progress["cursor"])-start > 86400 {
+	if numutil.FloatFrom(progress, "cursor")-start > 86400 {
 		t.Fatal("unbounded chunk", progress)
 	}
 	// A fresh Store instance resumes the persisted cursor, just like a restart.
@@ -249,7 +250,7 @@ func TestEnergyBackfillResumesAndIdenticalProductionDoesNotDirty(t *testing.T) {
 		t.Fatal(err)
 	}
 	sum := EnergyTotals(totals, start+4*86400, 0)["lifetime"].(map[string]any)
-	if num(sum["solar_wh"]) != 100 || num(sum["input_wh"]) != 200 {
+	if numutil.FloatFrom(sum, "solar_wh") != 100 || numutil.FloatFrom(sum, "input_wh") != 200 {
 		t.Fatal(sum)
 	}
 }
@@ -297,7 +298,7 @@ func TestImportedBucketBackfillWithLiveRawBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 	totals := EnergyTotals(rows, liveStart+7200, 0)["lifetime"].(map[string]any)
-	if math.Abs(num(totals["solar_wh"])-100000) > 1e-8 || math.Abs(num(totals["input_wh"])-360) > 1e-8 || math.Abs(num(totals["output_wh"])-120) > 1e-8 {
+	if math.Abs(numutil.FloatFrom(totals, "solar_wh")-100000) > 1e-8 || math.Abs(numutil.FloatFrom(totals, "input_wh")-360) > 1e-8 || math.Abs(numutil.FloatFrom(totals, "output_wh")-120) > 1e-8 {
 		t.Fatal(totals)
 	}
 }

@@ -1,9 +1,8 @@
 # Solar Pow Monitor
 
-> **Go + PocketBase migration branch:** the Go server is an incomplete
-> migration, with Python retained as the behavioral reference and cloud
-> bridge. See [MIGRATION.md](MIGRATION.md) for supported APIs and remaining
-> work before switching an existing installation.
+> Native Go + PocketBase server. Existing Python-era installations must
+> import their config first (`jackery import-config <legacy dir>`); see
+> [MIGRATION.md](MIGRATION.md) for the legacy data formats that are still read.
 
 Build with Go 1.27+:
 
@@ -15,18 +14,14 @@ go build -o jackery ./cmd/jackery
 
 The server serves `pb_public/`, `ui/build/`, or the existing Svelte output
 `web/next/` (in that order). Override with `JACKERY_UI_DIR`.
-Run the reference bridge separately (`cd python && python bridge.py`); set `BRIDGE_URL`
-if it is not on `127.0.0.1:8766`. Bootstrap the app account with the existing
+Bootstrap the app account with the existing
 UI setup screen. PocketBase superusers are separate from the app account.
-For containers, `docker compose up -d --build` builds the Go server and a
-separate Python bridge image. Legacy development profiles explicitly build
-the Dockerfile's `legacy` target.
+For containers, `docker compose up -d --build` builds the Go server.
 
 
 [![CI](https://github.com/YanivErel-code/jackery-monitor/actions/workflows/ci.yml/badge.svg)](https://github.com/YanivErel-code/jackery-monitor/actions/workflows/ci.yml)
 [![Docker image](https://github.com/YanivErel-code/jackery-monitor/actions/workflows/docker-publish.yml/badge.svg)](https://github.com/YanivErel-code/jackery-monitor/actions/workflows/docker-publish.yml)
 [![License](https://img.shields.io/github/license/YanivErel-code/jackery-monitor)](LICENSE)
-[![Python](https://img.shields.io/badge/python-3.11%2B-blue)](https://www.python.org/)
 
 Self-hosted dashboard for Jackery power stations. Live per-battery state +
 power flow, 6-hour history chart, output control over MQTT, energy
@@ -143,38 +138,29 @@ It connects through the **Jackery cloud account** (the same one the official app
 ```
    Browser (SvelteKit SPA — ui/, built to web/next/)
      │
-     ├──HTTPS── /, /energy, /_app/*, /api/*, /login    (FastAPI server)
+     ├──HTTPS── /, /energy, /_app/*, /api/*, /login    (Go / PocketBase server)
      └──WS──── /ws  (telemetry broadcast)
-                                              ▲
-                                              │ JSON over TCP (localhost:8766)
                                               │
-   FastAPI server (server.py) ◀──────────────▶ Bridge (bridge.py)
-        │                                              │
-        ├─── SQLite (/data/energy.db)                  ├──HTTPS── iot.jackeryapp.com   (HTTP API: login, properties)
-        ├─── /data/settings.json                       │
-        ├─── /data/automation.json                     ├──HTTPS── api.open-meteo.com (weather, no key)
-        ├─── /data/smart_charge.json                   │
-        ├─── /data/kasa_devices.json                   └──MQTT/TLS── emqx.jackeryapp.com  (push + output commands)
-        ├─── /data/kasa-creds.json (encrypted)
-        ├─── /data/anthropic-creds.json (encrypted, optional)
-        ├─── /data/auth.json (encrypted)
-        │
-        ├──HTTP── Kasa smart plugs on the LAN  (python-kasa, KLAP/SMART/IOT)
+   Go server (cmd/jackery) ───────────────────┤
+        │                                     ├──HTTPS── iot.jackeryapp.com   (HTTP API: login, properties)
+        ├─── PocketBase data (/data/pb_data)  │
+        ├─── credentials (encrypted at rest)  ├──HTTPS── api.open-meteo.com (weather, no key)
+        │                                     │
+        ├──HTTP── Kasa smart plugs on the LAN └──MQTT/TLS── emqx.jackeryapp.com  (push + output commands)
         │
         └──HTTPS── api.anthropic.com  (optional: AI advisor + decision narration)
 ```
 
-Both server and bridge run as the same image (`ghcr.io/yaniverel-code/jackery-monitor`),
-just different `command:`s in compose. The shared `/data` volume holds energy
+A single Go container serves the dashboard and talks to the Jackery cloud
+natively. The `/data` volume holds PocketBase data, energy
 history, credentials (encrypted), automation rules, and settings.
 
 The web UI is a **SvelteKit** SPA (Svelte 5, `adapter-static`, `ssr=false`) in
 [`ui/`](ui/) with file routes (`/`, `/energy`, `/forecast`, …). Chrome uses
 **shadcn-svelte** + Tailwind v4; theme is **Light / Dark / System** via
 `mode-watcher` (Topbar menu and Settings → Display). Production builds land in
-`web/next/` (gitignored); FastAPI serves the shell at those paths and hashed
-bundles at `/_app/*`. During local/macOS launch, [`run.sh`](run.sh) runs
-`npm ci && npm run build` in `ui/` before starting the server. The previous
+`web/next/` (gitignored); the Go server serves the shell at those paths and hashed
+bundles at `/_app/*`. The previous
 vanilla dashboard remains at **`/legacy`** for one-release rollback. Old
 `#energy`-style hash bookmarks redirect once to `/energy`.
 
@@ -217,32 +203,18 @@ Data lives in the `jackery-data` volume and survives rebuilds. See
 
 ## Quick start — macOS dev
 
-Bridge runs on the Mac (uses macOS Keychain for credentials), dashboard
-in Docker:
-
 ```bash
-./python/run-bridge.sh      # listens on 127.0.0.1:8766
-docker compose -f python/docker-compose.yml --profile mac up
+go build -o jackery ./cmd/jackery
+(cd ui && npm ci && npm run build)
+./jackery serve --http=127.0.0.1:8000 --dir=./pb_data
 open http://localhost:8000
-```
-
-Or in fully-mock mode (no Jackery cloud, synthetic telemetry):
-
-```bash
-docker compose -f python/docker-compose.yml --profile mock up
-```
-
-Host-native (no Docker) — builds the Svelte UI then starts FastAPI:
-
-```bash
-./python/run.sh
 ```
 
 ### UI development (SvelteKit)
 
 ```bash
-# Terminal 1: FastAPI (mock or bridge)
-BACKEND=mock ./python/run.sh   # or: cd python && BACKEND=mock python server.py
+# Terminal 1: Go server
+./jackery serve --http=127.0.0.1:8000 --dir=./pb_data
 
 # Terminal 2: Kit vite dev with /api + /ws proxy to :8000
 npm ci --prefix ui
@@ -537,15 +509,7 @@ jackery-monitor/
 ├── docs/
 ├── docker-compose.yml        Raspberry Pi prod (Go, single container)
 ├── docker-compose.build.yml  Same, without pull_policy pinning
-├── Dockerfile                go-runtime (default) + legacy Python targets
-└── python/                   Legacy FastAPI stack, kept for reference/rollback; to be removed
-    ├── server.py, bridge.py, …  FastAPI dashboard, cloud bridge and modules
-    ├── siseli_local/, ecoflow_proto/
-    ├── tests/                pytest suite + smoke scripts
-    ├── scripts/              Python → Go parity fixture generators
-    ├── docker-compose.yml    Legacy mac / mock / synology profiles
-    ├── run.sh, run-bridge.sh Host launchers
-    └── requirements*.txt, pyproject.toml
+├── Dockerfile                go-runtime image
 ```
 
 Persistent state on the NAS (Docker volume `jackery-data`, mounted at
@@ -580,7 +544,7 @@ Persistent state on the NAS (Docker volume `jackery-data`, mounted at
 | Output toggle button reverts after click | Normal — the device takes 5-30s to apply. The UI holds the optimistic state during a 30s "pending" window. |
 | AC turns itself back on after you switch it off | Older builds treated any AC=OFF as an inverter trip and published AC-on after ~10s (or ~60s after a UI off). Current builds leave a port that reports OFF alone. Hardware-trip recovery (port still claims ON, watts collapsed) is opt-in via Settings → inverter trip-recovery floor; leave it at 0 unless your rig always has load. |
 | Kasa device test fails with `Device response did not match our challenge` | Newer Kasa firmware uses KLAP auth. Enter your Kasa cloud email + password in **Automation tab → Kasa account**. Email is case-sensitive. |
-| Kasa test fails with `ZoneInfoNotFoundError` | The image needs the `tzdata` Python package. Should be in latest builds — make sure Watchtower has pulled. |
+| Kasa test fails with `ZoneInfoNotFoundError` | The image needs the `tzdata` package. Should be in latest builds — make sure Watchtower has pulled. |
 | Live chart shows only 6 minutes after a deploy | Watchtower restarted the container, in-memory chart history was wiped. The chart hydrates from the energy DB on the next poll — give it a minute. |
 | Energy DB lost data after a project recreate | Container Manager's "Delete project" can wipe the volume if you don't uncheck "Delete volumes". Always uncheck. |
 

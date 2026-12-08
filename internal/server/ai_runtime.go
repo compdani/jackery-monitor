@@ -53,11 +53,11 @@ func (s *Server) aiAgent(role, model string) (*assistant.Agent, string) {
 			model = str(prefs, role+"_model")
 		}
 	}
-	a := &assistant.Agent{Provider: provider, APIKey: key, Model: model, HTTP: s.AIHTTP}
+	a := &assistant.Agent{Provider: provider, APIKey: key, Model: model, HTTP: s.ai.HTTP}
 	if provider == "openai" {
 		a.BaseURL = assistant.ResolveBaseURL(compatPreset(prefs), str(prefs, "openai_base_url"))
-	} else if s.AnthropicBaseURL != "" {
-		a.BaseURL = s.AnthropicBaseURL
+	} else if s.ai.AnthropicBaseURL != "" {
+		a.BaseURL = s.ai.AnthropicBaseURL
 	}
 	return a, key
 }
@@ -74,12 +74,12 @@ func (s *Server) validateKey(ctx context.Context, provider, key string) error {
 		return fmt.Errorf("OpenAI API keys start with `sk-`. Check the value you pasted.")
 	}
 	model := str(prefs, "narrator_model")
-	a := &assistant.Agent{Provider: provider, APIKey: key, HTTP: s.AIHTTP, MaxTokens: 1, MaxTurns: 1}
+	a := &assistant.Agent{Provider: provider, APIKey: key, HTTP: s.ai.HTTP, MaxTokens: 1, MaxTurns: 1}
 	if provider == "openai" {
 		model = str(prefs, "openai_narrator_model")
 		a.BaseURL = assistant.ResolveBaseURL(compatPreset(prefs), str(prefs, "openai_base_url"))
-	} else if s.AnthropicBaseURL != "" {
-		a.BaseURL = s.AnthropicBaseURL
+	} else if s.ai.AnthropicBaseURL != "" {
+		a.BaseURL = s.ai.AnthropicBaseURL
 	}
 	a.Model = model
 	call, cancel := context.WithTimeout(ctx, 30*time.Second)

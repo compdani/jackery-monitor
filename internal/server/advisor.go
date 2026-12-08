@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/compdani/jackery-monitor/internal/num"
 	"math"
 	"net/http"
 	"sort"
@@ -73,7 +74,7 @@ func (s *Server) advisorQuery(sn, name string, args map[string]any) map[string]a
 			return map[string]any{"error": "end_iso must be after start_iso"}
 		}
 		requested := 3600
-		if v, ok := numberArg(args["bucket_s"]); ok {
+		if v, ok := num.Parse(args["bucket_s"]); ok {
 			requested = int(v)
 		}
 		bucket := max(60, requested)
@@ -86,11 +87,11 @@ func (s *Server) advisorQuery(sn, name string, args map[string]any) map[string]a
 		bh := float64(bucket) / 3600
 		out := []map[string]any{}
 		for _, r := range hist {
-			ts := forecast.Number(r, "ts")
+			ts := num.FloatFrom(r, "ts")
 			if ts < float64(start) || ts >= float64(end) {
 				continue
 			}
-			avg := func(k string) int { return int(forecast.Number(r, k) / bh) }
+			avg := func(k string) int { return int(num.FloatFrom(r, k) / bh) }
 			out = append(out, map[string]any{"ts": isoTS(ts), "soc": r["battery_pct"], "in_w_avg": avg("input_wh"), "out_w_avg": avg("output_wh"), "solar_w_avg": avg("solar_wh"), "ac_input_w_avg": avg("ac_input_wh"), "in_w_instant": r["input_w"], "out_w_instant": r["output_w"], "solar_w_instant": r["solar_w"]})
 		}
 		res := capRows(out)
@@ -106,14 +107,14 @@ func (s *Server) advisorQuery(sn, name string, args map[string]any) map[string]a
 		if err != nil {
 			return map[string]any{"error": err.Error()}
 		}
-		maxLead, hasLead := numberArg(args["max_lead_h"])
+		maxLead, hasLead := num.Parse(args["max_lead_h"])
 		out := []map[string]any{}
 		for _, p := range rows {
-			target := forecast.Number(p, "target")
-			if (start != 0 && target < float64(start)) || (end != 0 && target >= float64(end)) || (hasLead && forecast.Number(p, "lead_time_h") > maxLead) {
+			target := num.FloatFrom(p, "target")
+			if (start != 0 && target < float64(start)) || (end != 0 && target >= float64(end)) || (hasLead && num.FloatFrom(p, "lead_time_h") > maxLead) {
 				continue
 			}
-			r1 := func(k string) float64 { return math.Round(forecast.Number(p, k)*10) / 10 }
+			r1 := func(k string) float64 { return math.Round(num.FloatFrom(p, k)*10) / 10 }
 			out = append(out, map[string]any{"made_at": isoTS(p["made_at"]), "target": isoTS(target), "lead_time_h": p["lead_time_h"], "predicted_soc": r1("predicted_soc"), "actual_soc": r1("actual_soc"), "error_pp": r1("error")})
 		}
 		return capRows(out)
@@ -125,12 +126,12 @@ func (s *Server) advisorQuery(sn, name string, args map[string]any) map[string]a
 		}
 		out := []map[string]any{}
 		for _, d := range history {
-			at := forecast.Number(d, "decided_at")
+			at := num.FloatFrom(d, "decided_at")
 			if (start != 0 && at < float64(start)) || (end != 0 && at >= float64(end)) {
 				continue
 			}
 			var actual any
-			if sun := forecast.Number(d, "sunrise_ts"); sun > 0 && sun <= float64(now) {
+			if sun := num.FloatFrom(d, "sunrise_ts"); sun > 0 && sun <= float64(now) {
 				if v, _ := s.Store.SystemSOCAt(sn, sun, main, pack); v != nil {
 					actual = *v
 				}
@@ -150,7 +151,7 @@ func (s *Server) advisorQuery(sn, name string, args map[string]any) map[string]a
 		}
 		out := []map[string]any{}
 		for _, w := range obs {
-			if forecast.Number(w, "ts") >= float64(end) {
+			if num.FloatFrom(w, "ts") >= float64(end) {
 				continue
 			}
 			out = append(out, map[string]any{"hour": isoTS(w["ts"]), "ghi_w_m2": w["ghi_w_m2"], "cloud_cover_pct": w["cloud_cover_pct"]})
@@ -163,7 +164,7 @@ func (s *Server) advisorQuery(sn, name string, args map[string]any) map[string]a
 		}
 		out := []map[string]any{}
 		if len(rows) > 0 {
-			sort.SliceStable(rows, func(i, j int) bool { return forecast.Number(rows[i], "ts") < forecast.Number(rows[j], "ts") })
+			sort.SliceStable(rows, func(i, j int) bool { return num.FloatFrom(rows[i], "ts") < num.FloatFrom(rows[j], "ts") })
 			items, _ := rows[len(rows)-1]["packs"].([]any)
 			for _, it := range items {
 				if m, ok := it.(map[string]any); ok {
@@ -199,7 +200,7 @@ func (s *Server) suggestions(st *store.Store, sn, status string, limit int) ([]m
 		out = append(out, r)
 	}
 	sort.SliceStable(out, func(i, j int) bool {
-		return forecast.Number(out[i], "created_at") > forecast.Number(out[j], "created_at")
+		return num.FloatFrom(out[i], "created_at") > num.FloatFrom(out[j], "created_at")
 	})
 	if limit > 0 && len(out) > limit {
 		out = out[:limit]
@@ -216,7 +217,7 @@ func findByID(st *store.Store, collection string, id int64) (map[string]any, str
 		if err != nil {
 			return nil, "", err
 		}
-		if int64(forecast.Number(p, "id")) == id {
+		if int64(num.FloatFrom(p, "id")) == id {
 			return p, rec.GetString("key"), nil
 		}
 	}
@@ -229,7 +230,7 @@ func nextID(st *store.Store, collection string) (int64, error) {
 	}
 	id := int64(0)
 	for _, r := range rows {
-		id = max(id, int64(forecast.Number(r, "id")))
+		id = max(id, int64(num.FloatFrom(r, "id")))
 	}
 	return id + 1, nil
 }
@@ -259,7 +260,7 @@ func expireSuggestions(st *store.Store, now float64) error {
 		if err != nil {
 			return err
 		}
-		if str(p, "status") == "pending" && forecast.Number(p, "created_at") < now-7*86400 {
+		if str(p, "status") == "pending" && num.FloatFrom(p, "created_at") < now-7*86400 {
 			p["status"], p["decided_at"], p["decided_by"] = "dismissed", now, "auto-expired"
 			if err = st.Put("suggestions", rec.GetString("key"), rec.GetString("device_sn"), p); err != nil {
 				return err
@@ -282,8 +283,8 @@ func (e httpErr) Error() string { return e.msg }
 // apply time, then config write, audit row and status flip in one transaction.
 func (s *Server) applySuggestion(id int64) (map[string]any, error) {
 	var out map[string]any
-	s.smart.mu.Lock()
-	defer s.smart.mu.Unlock()
+	s.charge.smart.mu.Lock()
+	defer s.charge.smart.mu.Unlock()
 	err := s.Store.App.RunInTransaction(func(app core.App) error {
 		st := &store.Store{App: app}
 		sug, key, err := findByID(st, "suggestions", id)
@@ -304,7 +305,7 @@ func (s *Server) applySuggestion(id int64) (map[string]any, error) {
 		if !ok {
 			return httpErr{400, fmt.Sprintf("target %q no longer in whitelist", target)}
 		}
-		proposed, ok := numberArg(sug["proposed_value"])
+		proposed, ok := num.Parse(sug["proposed_value"])
 		if !ok {
 			return httpErr{400, "proposed_value not numeric"}
 		}
@@ -319,36 +320,27 @@ func (s *Server) applySuggestion(id int64) (map[string]any, error) {
 			return httpErr{400, "device-scoped suggestion missing device_sn"}
 		}
 		field := strings.TrimPrefix(target, "smart_charge.")
-		raw, err := st.Get("settings", "smart_charge")
-		if err != nil && !isMissing(err) {
-			return err
-		}
-		by, _ := raw["by_device"].(map[string]any)
-		if by == nil {
-			by = map[string]any{}
-			if len(raw) > 0 {
-				by["__legacy__"] = raw
+		var old any
+		saved, err := updateDeviceSetting(st, "smart_charge", sn, func(cur map[string]any) (any, error) {
+			if cur == nil {
+				cur = toSolarMap(automation.NormalizeSmart(nil))
 			}
-		}
-		cur, _ := by[sn].(map[string]any)
-		if cur == nil {
-			cur = toSolarMap(automation.NormalizeSmart(nil))
-		}
-		cfg := map[string]any{}
-		for k, v := range cur {
-			cfg[k] = v
-		}
-		old := toSolarMap(automation.NormalizeSmart(cur))[field]
-		var value any = proposed
-		if field != "target_sunrise_soc_pct" {
-			value = math.Trunc(proposed)
-		}
-		cfg[field] = value
-		by[sn] = automation.NormalizeSmart(cfg)
-		if err = st.Put("settings", "smart_charge", "", map[string]any{"by_device": by}); err != nil {
+			cfg := map[string]any{}
+			for k, v := range cur {
+				cfg[k] = v
+			}
+			old = toSolarMap(automation.NormalizeSmart(cur))[field]
+			var value any = proposed
+			if field != "target_sunrise_soc_pct" {
+				value = math.Trunc(proposed)
+			}
+			cfg[field] = value
+			return automation.NormalizeSmart(cfg), nil
+		})
+		if err != nil {
 			return err
 		}
-		applied := toSolarMap(by[sn])[field]
+		applied := toSolarMap(saved)[field]
 		cid, err := nextID(st, "changes")
 		if err != nil {
 			return err
@@ -380,7 +372,7 @@ func (s *Server) advisorBundle(ctx context.Context, sn string) map[string]any {
 	accuracy, _ := s.Store.PredictionAccuracy(sn, store.AccuracyOptions{Now: now, MainCapacity: main, PackCapacity: pack})
 	post := []map[string]any{}
 	for _, r := range accuracy {
-		if forecast.Number(r, "made_at") >= 1790184600 {
+		if num.FloatFrom(r, "made_at") >= 1790184600 {
 			post = append(post, r)
 		}
 	}
@@ -480,7 +472,7 @@ func (s *Server) runReview(ctx context.Context, sn string) (map[string]any, erro
 	return map[string]any{"ok": true, "summary": str(final, "summary"), "new_suggestion_ids": ids, "model": agent.Model, "turns": res.Turns, "tool_calls": res.Calls}, nil
 }
 func (s *Server) advisorJob(sn string) {
-	rt := &s.advisor
+	rt := &s.ai.advisor
 	rt.mu.Lock()
 	if rt.jobs == nil {
 		rt.jobs = map[string]map[string]any{}
@@ -530,7 +522,7 @@ func (s *Server) advisorTick(ctx context.Context, now time.Time) int {
 		return 0
 	}
 	hour := int(((now.Unix()+int64(s.tzOffset()))%86400+86400)%86400) / 3600
-	if float64(hour) != forecast.Number(values, "advisor_trigger_hour") {
+	if float64(hour) != num.FloatFrom(values, "advisor_trigger_hour") {
 		return 0
 	}
 	rows, _ := s.Store.List("devices", "", 0, 0)
@@ -541,21 +533,21 @@ func (s *Server) advisorTick(ctx context.Context, now time.Time) int {
 		if sn == "" {
 			continue
 		}
-		s.advisor.mu.Lock()
-		if s.advisor.lastRun == nil {
-			s.advisor.lastRun = map[string]float64{}
+		s.ai.advisor.mu.Lock()
+		if s.ai.advisor.lastRun == nil {
+			s.ai.advisor.lastRun = map[string]float64{}
 		}
-		last := s.advisor.lastRun[sn]
-		s.advisor.mu.Unlock()
+		last := s.ai.advisor.lastRun[sn]
+		s.ai.advisor.mu.Unlock()
 		if float64(now.Unix())-last < 23*3600 {
 			continue
 		}
 		if _, err := s.runReview(ctx, sn); err != nil {
 			s.Store.App.Logger().Warn("advisor review", "device", sn, "error", err)
 		}
-		s.advisor.mu.Lock()
-		s.advisor.lastRun[sn] = float64(now.Unix())
-		s.advisor.mu.Unlock()
+		s.ai.advisor.mu.Lock()
+		s.ai.advisor.lastRun[sn] = float64(now.Unix())
+		s.ai.advisor.mu.Unlock()
 		ran++
 	}
 	return ran
@@ -567,7 +559,7 @@ func (s *Server) advisorRoutes(w http.ResponseWriter, r *http.Request) bool {
 	}
 	sn := r.URL.Query().Get("device_sn")
 	if sn == "" {
-		sn = s.activeSerial()
+		sn = s.live.activeSerial()
 	}
 	need := func() bool {
 		if sn == "" {
@@ -595,10 +587,10 @@ func (s *Server) advisorRoutes(w http.ResponseWriter, r *http.Request) bool {
 		if !need() {
 			return true
 		}
-		s.advisor.mu.Lock()
-		job := s.advisor.jobs[sn]
+		s.ai.advisor.mu.Lock()
+		job := s.ai.advisor.jobs[sn]
 		running := job != nil && job["status"] == "running"
-		s.advisor.mu.Unlock()
+		s.ai.advisor.mu.Unlock()
 		if running {
 			jsonOut(w, 202, map[string]any{"status": "running", "device_sn": sn, "started_at": job["started_at"], "already_running": true})
 			return true
@@ -610,16 +602,16 @@ func (s *Server) advisorRoutes(w http.ResponseWriter, r *http.Request) bool {
 		if !need() {
 			return true
 		}
-		s.advisor.mu.Lock()
-		job := s.advisor.jobs[sn]
+		s.ai.advisor.mu.Lock()
+		job := s.ai.advisor.jobs[sn]
 		out := map[string]any{"device_sn": sn, "status": "idle"}
 		for k, v := range job {
 			out[k] = v
 		}
 		if job != nil && job["status"] == "running" {
-			out["elapsed_s"] = math.Round((float64(time.Now().UnixNano())/1e9-forecast.Number(job, "started_at"))*10) / 10
+			out["elapsed_s"] = math.Round((float64(time.Now().UnixNano())/1e9-num.FloatFrom(job, "started_at"))*10) / 10
 		}
-		s.advisor.mu.Unlock()
+		s.ai.advisor.mu.Unlock()
 		jsonOut(w, 200, out)
 	case strings.HasPrefix(p, "/api/algorithm/suggestions/") && m == "POST":
 		rest := strings.TrimPrefix(p, "/api/algorithm/suggestions/")
@@ -696,7 +688,7 @@ func (s *Server) advisorRoutes(w http.ResponseWriter, r *http.Request) bool {
 			}
 		}
 		sort.SliceStable(out, func(i, j int) bool {
-			return forecast.Number(out[i], "applied_at") > forecast.Number(out[j], "applied_at")
+			return num.FloatFrom(out[i], "applied_at") > num.FloatFrom(out[j], "applied_at")
 		})
 		jsonOut(w, 200, map[string]any{"device_sn": nilEmpty(sn), "changes": out[:min(50, len(out))]})
 	default:

@@ -89,7 +89,7 @@ func (f *smartPlugFake) Power(context.Context, string) (bool, error) { f.reads++
 func TestSmartLiveFallbackReconcilesAndDryRunDoesNotWrite(t *testing.T) {
 	s, _ := testServer(t)
 	f := &smartPlugFake{on: true}
-	s.SmartPlug = f
+	s.charge.Plug = f
 	cfg := map[string]any{"mode": "active", "kasa_device_host": "fake"}
 	if e := s.Store.Put("settings", "smart_charge", "", map[string]any{"by_device": map[string]any{"sn": cfg}}); e != nil {
 		t.Fatal(e)
@@ -116,7 +116,7 @@ func TestSmartLiveFallbackReconcilesAndDryRunDoesNotWrite(t *testing.T) {
 }
 func TestSmartStatusAndReadOnlyEvaluateHTTP(t *testing.T) {
 	s, h := testServer(t)
-	s.SmartPlug = &smartPlugFake{}
+	s.charge.Plug = &smartPlugFake{}
 	w := request(h, "POST", "/api/auth/setup", `{"username":"admin","password":"secure-pass"}`, "")
 	var auth map[string]any
 	_ = json.Unmarshal(w.Body.Bytes(), &auth)

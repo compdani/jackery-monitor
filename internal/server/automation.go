@@ -30,8 +30,8 @@ func (s *Server) initControllers() {
 			}
 			return &kasa.Credentials{Email: str(m, "email"), Password: str(m, "password")}
 		})
-		if s.KasaBackend != nil {
-			client.Backend = s.KasaBackend
+		if s.FleetIO.Kasa != nil {
+			client.Backend = s.FleetIO.Kasa
 		}
 		s.controllers.client = client
 		s.controllers.engine.Switch = devices.KasaSwitch{Client: client}
@@ -70,10 +70,7 @@ func (s *Server) evaluateRules(ctx context.Context, sn string, tele map[string]a
 			continue
 		}
 		if rule.DeviceSN == "" {
-			s.mu.RLock()
-			d, _ := s.snapshot["device"].(map[string]any)
-			active := str(d, "device_sn")
-			s.mu.RUnlock()
+			active := s.live.activeSerial()
 			if active != sn {
 				continue
 			}

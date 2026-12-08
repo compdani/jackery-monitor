@@ -1,6 +1,7 @@
 package forecast
 
 import (
+	"github.com/compdani/jackery-monitor/internal/num"
 	"math"
 	"sort"
 	"time"
@@ -30,11 +31,11 @@ func FitLoadProfile(rows []Row, now int64, carLoad float64, bucket int) map[Load
 // offset so load schedules stay aligned even when the server runs in UTC.
 func FitLoadProfileOffset(rows []Row, now int64, carLoad float64, bucket, offset int) map[LoadKey]float64 {
 	net := func(r Row) float64 {
-		out := Number(r, "output_w")
+		out := num.FloatFrom(r, "output_w")
 		if r["solar_charge_plug_on_frac"] != nil && carLoad != 0 {
-			return math.Max(0, out-Number(r, "solar_charge_plug_on_frac")*carLoad)
+			return math.Max(0, out-num.FloatFrom(r, "solar_charge_plug_on_frac")*carLoad)
 		}
-		if d := Number(r, "solar_charge_diverted_wh"); d > 0 {
+		if d := num.FloatFrom(r, "solar_charge_diverted_wh"); d > 0 {
 			return math.Max(0, out-d/(float64(max(1, bucket))/3600))
 		}
 		return out
@@ -61,7 +62,7 @@ func FitLoadProfileOffset(rows []Row, now int64, carLoad float64, bucket, offset
 		if r["ts"] == nil || r["output_w"] == nil {
 			continue
 		}
-		ts := int64(Number(r, "ts"))
+		ts := int64(num.FloatFrom(r, "ts"))
 		t := time.Unix(ts+int64(offset), 0).UTC()
 		w := 0
 		if t.Weekday() == time.Saturday || t.Weekday() == time.Sunday {
@@ -109,7 +110,7 @@ func FitLoadProfileOffset(rows []Row, now int64, carLoad float64, bucket, offset
 }
 func FitChargeEfficiency(rows []Row, capacity, defaultValue float64, minWindows int) (float64, int) {
 	rows = append([]Row(nil), rows...)
-	sort.SliceStable(rows, func(i, j int) bool { return Number(rows[i], "ts") < Number(rows[j], "ts") })
+	sort.SliceStable(rows, func(i, j int) bool { return num.FloatFrom(rows[i], "ts") < num.FloatFrom(rows[j], "ts") })
 	effs := []float64{}
 	for i := 1; i < len(rows); i++ {
 		a, b := rows[i-1], rows[i]
@@ -122,8 +123,8 @@ func FitChargeEfficiency(rows []Row, capacity, defaultValue float64, minWindows 
 			minGain = .25
 		}
 		gain := *sb - *sa
-		net := math.Max(0, Number(a, "input_wh")-Number(a, "output_wh"))
-		dt := (Number(b, "ts") - Number(a, "ts")) / 3600
+		net := math.Max(0, num.FloatFrom(a, "input_wh")-num.FloatFrom(a, "output_wh"))
+		dt := (num.FloatFrom(b, "ts") - num.FloatFrom(a, "ts")) / 3600
 		if gain < minGain || *sa > 95 || *sb > 99 || net < 100 || dt <= 0 || dt > 6 {
 			continue
 		}
@@ -145,7 +146,7 @@ func FitChargeCeiling(rows []Row, capacity float64, offset, minDays int, minSurp
 	}
 	maxSOC, solar, output := map[int64]float64{}, map[int64]float64{}, map[int64]float64{}
 	for _, r := range rows {
-		ts := int64(Number(r, "ts"))
+		ts := int64(num.FloatFrom(r, "ts"))
 		if ts <= 0 {
 			continue
 		}
@@ -156,8 +157,8 @@ func FitChargeCeiling(rows []Row, capacity float64, offset, minDays int, minSurp
 				maxSOC[day] = *soc
 			}
 		}
-		solar[day] += Number(r, "solar_wh")
-		output[day] += Number(r, "output_wh")
+		solar[day] += num.FloatFrom(r, "solar_wh")
+		output[day] += num.FloatFrom(r, "output_wh")
 	}
 	vals := []float64{}
 	for d, v := range maxSOC {

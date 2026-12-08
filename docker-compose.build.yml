@@ -14,7 +14,6 @@ services:
     command: ["serve", "--http=0.0.0.0:${JACKERY_HTTP_PORT:-8123}", "--dir=/data/pb_data"]
     network_mode: host
     environment:
-      BACKEND: native
       JACKERY_MQTT_CA_FILE: "${JACKERY_MQTT_CA_FILE:-}"
       JACKERY_CF_ACCESS_TEAM: "${JACKERY_CF_ACCESS_TEAM:-}"
       JACKERY_CF_ACCESS_AUD: "${JACKERY_CF_ACCESS_AUD:-}"

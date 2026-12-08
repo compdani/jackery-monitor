@@ -1,0 +1,122 @@
+/* ============== Device tab ============== */
+/* "Unknown model detected" banner — accent-colored card the user sees
+   the first time they connect a Jackery model that isn't in models.json. */
+.unknown-model-banner {
+  border: 1px solid var(--pow-green);
+  background: linear-gradient(180deg, rgba(74,222,128,.08) 0%, var(--bg-elev) 100%);
+}
+.unknown-model-banner h2 { color: var(--pow-green); }
+.unknown-model-banner code {
+  background: var(--bg-elev-2);
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 12px;
+}
+.unknown-model-banner button + button { margin-left: 8px; }
+.probe-candidate {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  background: var(--bg-elev-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  margin-bottom: 6px;
+}
+.probe-cap-value {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  color: var(--pow-green);
+  font-size: 14px;
+}
+.probe-cap-source { font-size: 12px; }
+.btn-small { padding: 4px 10px; font-size: 12px; }
+
+/* Per-device "Learned parameters" panel on the Device tab. One row
+   per resolvable param showing source, value, and override controls. */
+.device-params-list { display: flex; flex-direction: column; gap: 8px; }
+.device-param-row {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  background: var(--bg-elev-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.device-param-label { font-weight: 500; color: var(--text); font-size: 14px; }
+.device-param-desc { color: var(--text-dim); font-size: 12px; margin-top: 2px; }
+.device-param-value {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  color: var(--text);
+  white-space: nowrap;
+}
+.device-param-source {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 2px 8px;
+  border-radius: 3px;
+  background: var(--bg);
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+.device-param-source-user { color: var(--pow-green); }
+.device-param-source-fit { color: var(--accent-2); }
+.device-param-source-unknown { color: #f59e0b; }
+.device-param-edit {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.device-param-edit input {
+  width: 110px;
+  padding: 4px 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  text-align: right;
+}
+@media (max-width: 720px) {
+  .device-param-row {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .device-param-value { white-space: normal; }
+}
+
+.device-card dl {
+  display: grid;
+  grid-template-columns: 180px 1fr;
+  gap: 6px 16px;
+  margin: 0;
+}
+.device-card dt {
+  color: var(--text-dim);
+  font-size: 12px;
+  padding: 8px 0;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+.device-card dd {
+  margin: 0;
+  padding: 8px 0;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--text);
+  border-bottom: 1px solid var(--border-soft);
+}
+.device-card dt { border-bottom: 1px solid var(--border-soft); }
+.device-card dl > :nth-last-child(-n+2) { border-bottom: none; }
+@media (max-width: 720px) {
+  .device-card dl { grid-template-columns: 1fr; }
+  .device-card dt { padding-bottom: 0; border-bottom: none; }
+  .device-card dd { padding-top: 0; }
+}

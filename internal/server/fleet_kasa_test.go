@@ -62,7 +62,7 @@ func (b *fakeKasaBackend) DiscoverSingle(_ context.Context, host string, _ *kasa
 func TestKasaFleetRoutesAndReconciler(t *testing.T) {
 	s, h := testServer(t)
 	fake := &fakeKasaBackend{down: map[string]bool{"10.0.0.9": true}}
-	s.KasaBackend = fake
+	s.FleetIO.Kasa = fake
 	token := contractToken(t, h)
 	v := contractJSON(t, h, "GET", "/api/kasa/credentials", "", token, 200)
 	if v["has_credentials"] != false || v["email"] != nil {
@@ -93,7 +93,7 @@ func TestKasaFleetRoutesAndReconciler(t *testing.T) {
 		t.Fatal(v)
 	}
 	// Restart: registry is persisted in PocketBase.
-	restarted := &Server{Store: s.Store, Key: s.Key, KasaBackend: fake}
+	restarted := &Server{Store: s.Store, Key: s.Key, FleetIO: FleetIO{Kasa: fake}}
 	if got := restarted.kasaRegistry().ListAll(); len(got) != 1 || got[0].Host != "10.0.0.5" {
 		t.Fatal(got)
 	}

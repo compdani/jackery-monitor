@@ -1,7 +1,7 @@
 {
   "name": "jackery-monitor",
   "version": "1.0.0",
-  "description": "> **Go + PocketBase migration branch:** the Go server is an incomplete > migration, with Python retained as the behavioral reference and cloud > bridge. See [MIGRATION.md](MIGRATION.md) for supported APIs and remaining > work before switching an existing installation.",
+  "description": "Self-hosted dashboard for Jackery power stations (native Go + PocketBase server).",
   "main": "index.js",
   "directories": {
     "doc": "docs",

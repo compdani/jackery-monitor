@@ -77,7 +77,7 @@ func TestF7DaylightReference(t *testing.T) {
 }
 func TestF7ConfigEventsContract(t *testing.T) {
 	s, h := testServer(t)
-	s.Bridge = f7Bridge{}
+	s.Cloud = f7Cloud{}
 	if w := request(h, "GET", "/api/f7_ac_reset/config", "", ""); w.Code != 401 {
 		t.Fatal(w.Code)
 	}
@@ -149,12 +149,12 @@ func TestF7ConfigEventsContract(t *testing.T) {
 	}
 }
 
-type f7Bridge struct {
+type f7Cloud struct {
 	calls chan bool
 	fail  bool
 }
 
-func (b f7Bridge) Call(ctx context.Context, method string, p map[string]any) (map[string]any, error) {
+func (b f7Cloud) Call(ctx context.Context, method string, p map[string]any) (map[string]any, error) {
 	if method == "get_events" {
 		return map[string]any{"ok": true, "events": []any{}}, nil
 	}
@@ -171,7 +171,7 @@ func (b f7Bridge) Call(ctx context.Context, method string, p map[string]any) (ma
 func TestF7LivePulseAndInflightSuppression(t *testing.T) {
 	s, _ := testServer(t)
 	calls := make(chan bool, 10)
-	s.Bridge = f7Bridge{calls: calls}
+	s.Cloud = f7Cloud{calls: calls}
 	release := make(chan struct{})
 	waiting := make(chan struct{})
 	s.f7.wait = func(ctx context.Context, d time.Duration) error {
@@ -276,7 +276,7 @@ func TestF7FailureAndShutdown(t *testing.T) {
 		t.Run(map[bool]string{false: "shutdown", true: "command_failure"}[fail], func(t *testing.T) {
 			s, _ := testServer(t)
 			calls := make(chan bool, 4)
-			s.Bridge = f7Bridge{calls: calls, fail: fail}
+			s.Cloud = f7Cloud{calls: calls, fail: fail}
 			waiting := make(chan struct{})
 			s.f7.wait = func(ctx context.Context, d time.Duration) error { close(waiting); <-ctx.Done(); return ctx.Err() }
 			now := time.Now().UTC()

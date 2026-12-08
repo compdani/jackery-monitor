@@ -1,6 +1,7 @@
 package forecast
 
 import (
+	"github.com/compdani/jackery-monitor/internal/num"
 	"math"
 	"testing"
 	"time"
@@ -228,7 +229,7 @@ func TestWinterClearSkyAndLoadProfileOffsetAndOverrides(t *testing.T) {
 		OverheadOverride:   &oOver,
 		ChargeEffOverride:  &eOver,
 	})
-	if Number(res, "solar_coefficient") != 1.25 || Number(res, "parasitic_w") != 120 || Number(res, "inverter_overhead_pct") != 0.15 || Number(res, "charge_efficiency") != 0.85 {
+	if num.FloatFrom(res, "solar_coefficient") != 1.25 || num.FloatFrom(res, "parasitic_w") != 120 || num.FloatFrom(res, "inverter_overhead_pct") != 0.15 || num.FloatFrom(res, "charge_efficiency") != 0.85 {
 		t.Fatalf("overrides not applied: k=%v p=%v o=%v eff=%v", res["solar_coefficient"], res["parasitic_w"], res["inverter_overhead_pct"], res["charge_efficiency"])
 	}
 	if res["inverter_overhead_source"] != "user" || res["charge_efficiency_source"] != "user" {

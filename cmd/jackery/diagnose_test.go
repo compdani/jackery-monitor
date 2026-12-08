@@ -2,7 +2,7 @@ package main
 
 import (
 	"bytes"
-	"github.com/compdani/jackery-monitor/internal/bridge"
+	"github.com/compdani/jackery-monitor/internal/jackery"
 	"github.com/compdani/jackery-monitor/internal/store"
 	"github.com/pocketbase/pocketbase"
 	"net/http"
@@ -42,8 +42,8 @@ func TestDiagnosticCommandWithFakeAccountTransport(t *testing.T) {
 	}))
 	defer server.Close()
 	app = pocketbase.NewWithConfig(pocketbase.Config{DefaultDataDir: dir})
-	cmd := diagnosticCommand(app, func(creds map[string]any) *bridge.Cloud {
-		return &bridge.Cloud{Email: fmtString(creds["email"]), Password: fmtString(creds["password"]), BaseURL: server.URL}
+	cmd := diagnosticCommand(app, func(creds map[string]any) *jackery.Cloud {
+		return &jackery.Cloud{Email: fmtString(creds["email"]), Password: fmtString(creds["password"]), BaseURL: server.URL}
 	})
 	var out bytes.Buffer
 	cmd.SetOut(&out)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/compdani/jackery-monitor/internal/num"
 	"io"
 	"net/http"
 	"sort"
@@ -135,7 +136,7 @@ func (c *SolarClient) Fetch(ctx context.Context, lat, lon float64, tilt, azimuth
 	for ts, w := range ResampleWatts(watts, offset) {
 		out.Hourly = append(out.Hourly, Row{"ts": float64(ts), "watts": w})
 	}
-	sort.Slice(out.Hourly, func(i, j int) bool { return Number(out.Hourly[i], "ts") < Number(out.Hourly[j], "ts") })
+	sort.Slice(out.Hourly, func(i, j int) bool { return num.FloatFrom(out.Hourly[i], "ts") < num.FloatFrom(out.Hourly[j], "ts") })
 	out.Source = "forecast_solar"
 	if c.cache == nil {
 		c.cache = map[string]SolarEstimate{}

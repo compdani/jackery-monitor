@@ -3,6 +3,7 @@ package forecast
 import (
 	"encoding/json"
 	"github.com/compdani/jackery-monitor/internal/automation"
+	"github.com/compdani/jackery-monitor/internal/num"
 	"sort"
 )
 
@@ -17,14 +18,16 @@ type ReplayOptions struct {
 // Weather observations remain an approximate counterfactual, as in Python.
 func ReplayDecisions(decisions, history, weather []Row, o ReplayOptions) []Row {
 	decisions = append([]Row(nil), decisions...)
-	sort.SliceStable(decisions, func(i, j int) bool { return Number(decisions[i], "decided_at") < Number(decisions[j], "decided_at") })
+	sort.SliceStable(decisions, func(i, j int) bool {
+		return num.FloatFrom(decisions[i], "decided_at") < num.FloatFrom(decisions[j], "decided_at")
+	})
 	out := []Row{}
 	for _, d := range decisions {
-		ts := int64(Number(d, "decided_at"))
-		if ts == 0 || Number(d, "sunrise_ts") == 0 || d["current_soc_pct"] == nil {
+		ts := int64(num.FloatFrom(d, "decided_at"))
+		if ts == 0 || num.FloatFrom(d, "sunrise_ts") == 0 || d["current_soc_pct"] == nil {
 			continue
 		}
-		target := Number(d, "target_sunrise_soc_pct")
+		target := num.FloatFrom(d, "target_sunrise_soc_pct")
 		if target == 0 {
 			target = 25
 		}
@@ -33,19 +36,19 @@ func ReplayDecisions(decisions, history, weather []Row, o ReplayOptions) []Row {
 		}
 		var h, w []Row
 		for _, r := range history {
-			if r["ts"] != nil && Number(r, "ts") <= float64(ts) {
+			if r["ts"] != nil && num.FloatFrom(r, "ts") <= float64(ts) {
 				h = append(h, r)
 			}
 		}
 		for _, r := range weather {
-			t := Number(r, "ts")
+			t := num.FloatFrom(r, "ts")
 			if r["ts"] != nil && t >= float64(ts-14*86400) && t <= float64(ts+72*3600) {
 				w = append(w, r)
 			}
 		}
 		h = sortedHistory(h)
 		w = sortedHistory(w)
-		soc := Number(d, "current_soc_pct")
+		soc := num.FloatFrom(d, "current_soc_pct")
 		// Pass the historical decision time explicitly; the reference's implicit
 		// wall clock would otherwise filter every historical weather row away.
 		opts := BuildOptions{Now: ts, Simulation: Options{ACFloor: &target}}

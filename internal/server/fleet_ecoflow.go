@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"github.com/compdani/jackery-monitor/internal/num"
 	"net/http"
 	"net/url"
 	"strings"
@@ -92,11 +93,11 @@ func (s *Server) ecoflowCreds() (*ecoflow.Credentials, error) {
 	return &c, nil
 }
 func (s *Server) newEcoflowClient(c ecoflow.Credentials) *ecoflow.Client {
-	mqtt := s.EcoFlowMQTT
+	mqtt := s.FleetIO.EcoFlowMQTT
 	if mqtt == nil {
 		mqtt = &ecoflow.PahoTransport{}
 	}
-	return ecoflow.NewClient(ecoflow.ClientOptions{Email: c.Email, Password: c.Password, APIHost: c.APIHost, MQTTClientID: c.MQTTClientID, HTTP: s.EcoFlowHTTP, MQTT: mqtt, OnUpdate: s.ecoflowUpdate})
+	return ecoflow.NewClient(ecoflow.ClientOptions{Email: c.Email, Password: c.Password, APIHost: c.APIHost, MQTTClientID: c.MQTTClientID, HTTP: s.FleetIO.EcoFlowHTTP, MQTT: mqtt, OnUpdate: s.ecoflowUpdate})
 }
 
 // ecoflowUpdate ports _ecoflow_on_update: cache, persist and re-record the
@@ -438,7 +439,7 @@ func (s *Server) ecoflowRoutes(w http.ResponseWriter, r *http.Request, b map[str
 			return true
 		}
 		opts := ecoflow.UpsertOpts{DeviceType: str(b, "device_type"), Alias: str(b, "alias")}
-		if v, ok := numberArg(b["capacity_wh"]); ok {
+		if v, ok := num.Parse(b["capacity_wh"]); ok {
 			n := int(v)
 			opts.CapacityWh = &n
 		}
@@ -537,9 +538,9 @@ func (s *Server) siseliSeed(sn string) (*float64, float64) {
 	}
 	t := s.siseliOverlay(sn, raw)
 	var soc *float64
-	if v, ok := numberArg(t["battery_percent"]); ok {
+	if v, ok := num.Parse(t["battery_percent"]); ok {
 		soc = &v
 	}
-	capacity, _ := numberArg(t["capacity_wh"])
+	capacity, _ := num.Parse(t["capacity_wh"])
 	return soc, capacity
 }

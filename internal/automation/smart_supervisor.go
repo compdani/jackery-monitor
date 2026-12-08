@@ -11,6 +11,9 @@ import (
 )
 
 // SmartSettings is the persisted, per-device Python configuration contract.
+//
+// Wire contract: mirrored by SmartChargeConfig in ui/src/lib/types.ts and pinned by
+// internal/server/testdata/wire_contract.json.
 type SmartSettings struct {
 	SmartConfig
 	Host         string `json:"kasa_device_host"`

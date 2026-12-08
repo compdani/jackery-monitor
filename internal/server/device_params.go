@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/compdani/jackery-monitor/internal/num"
 	"math"
 	"sort"
 	"strconv"
@@ -103,17 +104,17 @@ func (s *Server) fitWeather(ctx context.Context, now int64, hours int) []forecas
 	byTS := map[int64]forecast.Row{}
 	if rows, err := s.Store.List("weather_observations", "", since, 0); err == nil {
 		for _, r := range rows {
-			byTS[int64(forecast.Number(r, "ts"))] = forecast.Row(r)
+			byTS[int64(num.FloatFrom(r, "ts"))] = forecast.Row(r)
 		}
 	}
-	if s.SmartForecast != nil {
-		rows, _ := s.SmartForecast.Weather(ctx, "", now)
+	if s.charge.Forecast != nil {
+		rows, _ := s.charge.Forecast.Weather(ctx, "", now)
 		for _, r := range rows {
-			byTS[int64(forecast.Number(r, "ts"))] = r
+			byTS[int64(num.FloatFrom(r, "ts"))] = r
 		}
 	} else if wx, err := s.weatherNow(ctx); err == nil {
 		for _, r := range wx.Hourly {
-			if ts := forecast.Number(r, "ts"); ts <= float64(now) && ts >= since {
+			if ts := num.FloatFrom(r, "ts"); ts <= float64(now) && ts >= since {
 				byTS[int64(ts)] = r
 			}
 		}
@@ -122,7 +123,7 @@ func (s *Server) fitWeather(ctx context.Context, now int64, hours int) []forecas
 	for _, r := range byTS {
 		out = append(out, r)
 	}
-	sort.Slice(out, func(i, j int) bool { return forecast.Number(out[i], "ts") < forecast.Number(out[j], "ts") })
+	sort.Slice(out, func(i, j int) bool { return num.FloatFrom(out[i], "ts") < num.FloatFrom(out[j], "ts") })
 	return out
 }
 
@@ -149,7 +150,7 @@ func (s *Server) liveParamFit(ctx context.Context, sn, key string, hours int, no
 	switch key {
 	case "max_charge_w":
 		loc, _, _ := s.savedLocation()
-		w, n := forecast.FitMaxCharge(history, s.fitWeather(ctx, now, hours), int(forecast.Number(loc, "utc_offset_seconds")), 100, 6, .95)
+		w, n := forecast.FitMaxCharge(history, s.fitWeather(ctx, now, hours), int(num.FloatFrom(loc, "utc_offset_seconds")), 100, 6, .95)
 		if w == nil {
 			return map[string]any{"value": 800.0, "source": "default", "n_samples": n, "lookback_hours": hours, "note": "fit found no qualifying samples"}
 		}
@@ -175,11 +176,11 @@ func (s *Server) liveParamFit(ctx context.Context, sn, key string, hours int, no
 func (s *Server) resolvedCapacity(sn string, capacity float64) float64 {
 	cached, _ := s.Store.Get("devices", sn)
 	dev, _ := cached["device"].(map[string]any)
-	if forecast.Number(cached, "capacity_wh_override") <= 0 && forecast.Number(dev, "capacity_wh_override") <= 0 {
-		capacity += float64(s.packCount(sn)) * forecast.ExpansionCapacity(int(forecast.Number(dev, "model_code")))
+	if num.FloatFrom(cached, "capacity_wh_override") <= 0 && num.FloatFrom(dev, "capacity_wh_override") <= 0 {
+		capacity += float64(s.packCount(sn)) * forecast.ExpansionCapacity(int(num.FloatFrom(dev, "model_code")))
 	}
-	if row, err := s.storedParam(sn, "battery_capacity_wh"); err == nil && row != nil && forecast.Number(row, "value") > 0 {
-		capacity = forecast.Number(row, "value")
+	if row, err := s.storedParam(sn, "battery_capacity_wh"); err == nil && row != nil && num.FloatFrom(row, "value") > 0 {
+		capacity = num.FloatFrom(row, "value")
 	}
 	return capacity
 }
@@ -202,9 +203,9 @@ func (s *Server) resolveDeviceParams(ctx context.Context, sn string, hours int) 
 		note = fmt.Sprintf("main + %d pack(s)", packs)
 	}
 	capacity := map[string]any{"value": s.resolvedCapacity(sn, base), "source": "catalog", "note": note}
-	if forecast.Number(cached, "capacity_wh_override") > 0 || forecast.Number(dev, "capacity_wh_override") > 0 {
+	if num.FloatFrom(cached, "capacity_wh_override") > 0 || num.FloatFrom(dev, "capacity_wh_override") > 0 {
 		capacity = map[string]any{"value": base, "source": "user", "note": "capacity_wh_override"}
-	} else if !forecast.InCatalog(int(forecast.Number(dev, "model_code"))) {
+	} else if !forecast.InCatalog(int(num.FloatFrom(dev, "model_code"))) {
 		capacity["source"] = "default"
 	}
 	values := map[string]map[string]any{"battery_capacity_wh": capacity}
@@ -213,7 +214,7 @@ func (s *Server) resolveDeviceParams(ctx context.Context, sn string, hours int) 
 		delete(v, "lookback_hours")
 		values[key] = v
 	}
-	if raw, _ := s.smartConfigRaw(sn); forecast.Number(raw, "max_charge_w") > 0 {
+	if raw, _ := s.smartConfigRaw(sn); num.FloatFrom(raw, "max_charge_w") > 0 {
 		values["max_charge_w"] = map[string]any{"value": raw["max_charge_w"], "source": "user", "note": "from smart_charge config (Automation tab)"}
 	}
 	out := []map[string]any{}
@@ -241,14 +242,7 @@ func (s *Server) resolveDeviceParams(ctx context.Context, sn string, hours int) 
 	return out, nil
 }
 func (s *Server) smartConfigRaw(sn string) (map[string]any, error) {
-	raw, err := s.Store.Get("settings", "smart_charge")
-	if err != nil && !isMissing(err) {
-		return nil, err
-	}
-	if by, ok := raw["by_device"].(map[string]any); ok {
-		raw, _ = by[sn].(map[string]any)
-	}
-	return raw, nil
+	return deviceSetting(s.Store, "smart_charge", sn)
 }
 func (s *Server) resolveParam(ctx context.Context, sn, key string, hours int) map[string]any {
 	rows, err := s.resolveDeviceParams(ctx, sn, hours)
@@ -296,7 +290,7 @@ func (s *Server) fitDeviceParam(ctx context.Context, sn, key string, lookback an
 	out := map[string]any{"device_sn": sn, "key": key, "lookback_hours": hours, "applied": false, "previous": prev, "value": computed["value"], "n_samples": computed["n_samples"], "fit_source": computed["source"], "confidence": computed["confidence"], "note": computed["note"]}
 	if apply && computed["value"] != nil {
 		note := fmt.Sprintf("fit over last %dh", hours)
-		v := forecast.Number(computed, "value")
+		v := num.FloatFrom(computed, "value")
 		if err := s.setParam(sn, key, &v, map[string]any{"note": note, "n_samples": computed["n_samples"], "confidence": computed["confidence"]}); err != nil {
 			return nil, 500, err.Error()
 		}

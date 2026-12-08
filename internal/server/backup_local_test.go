@@ -3,13 +3,12 @@ package server
 import (
 	"context"
 	"fmt"
+	"github.com/compdani/jackery-monitor/internal/num"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/compdani/jackery-monitor/internal/forecast"
 )
 
 func writeArchive(t *testing.T, s *Server, name string) {
@@ -56,7 +55,7 @@ func TestLocalBackupRetentionStatusAndSchedule(t *testing.T) {
 	}
 	// Scheduler: once per local day at backup_schedule_hour.
 	values, _, _ := s.settingValues()
-	hour := int64(forecast.Number(values, "backup_schedule_hour"))
+	hour := int64(num.FloatFrom(values, "backup_schedule_hour"))
 	at := time.Unix(time.Now().Unix()/86400*86400+hour*3600+120, 0)
 	if !s.backupTick(context.Background(), at) || s.backupTick(context.Background(), at.Add(10*time.Minute)) || s.backupTick(context.Background(), at.Add(time.Hour)) {
 		t.Fatal("schedule gating")
@@ -68,7 +67,7 @@ func TestLocalBackupRetentionStatusAndSchedule(t *testing.T) {
 	contractJSON(t, h, "POST", "/api/backup/restore", `{"name":"../x.zip"}`, token, 400)
 	contractJSON(t, h, "POST", "/api/backup/restore", `{"name":"a.zip","remote":true}`, token, 410)
 	restored := ""
-	s.RestoreBackup = func(_ context.Context, name string) error { restored = name; return nil }
+	s.backups.Restore = func(_ context.Context, name string) error { restored = name; return nil }
 	contractJSON(t, h, "POST", "/api/backup/restore", `{"name":"manual-upload.zip"}`, token, 200)
 	if restored != "manual-upload.zip" {
 		t.Fatal(restored)
@@ -79,7 +78,7 @@ func TestSetupRestoreIsPreAuthOnlyBeforeSetup(t *testing.T) {
 	s, h := testServer(t)
 	writeArchive(t, s, "jackery-20260101-030000.zip")
 	restored := ""
-	s.RestoreBackup = func(_ context.Context, name string) error { restored = name; return nil }
+	s.backups.Restore = func(_ context.Context, name string) error { restored = name; return nil }
 	v := contractJSON(t, h, "POST", "/api/backup/setup_restore/test", `{}`, "", 200)
 	if v["ok"] != true || v["snapshot_count"] != 1.0 {
 		t.Fatal(v)

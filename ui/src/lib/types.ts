@@ -32,8 +32,10 @@ export type LinkedEcoflow = {
     ac_input_w?: number | null;
     ac_on?: boolean | null;
     dc_on?: boolean | null;
+    /** Open: the rest of the EcoFlow telemetry map (vendor-specific keys). */
     [key: string]: unknown;
   };
+  /** Open: raw EcoFlow quota fields; only the PV inputs are read here. */
   detail?: { pow_get_pv?: number | null; pow_get_pv2?: number | null; [key: string]: unknown };
 };
 
@@ -93,6 +95,11 @@ export type Telemetry = {
   solar_inputs?: { id?: string; device_sn?: string; source?: string; label?: string; watts?: number }[];
   load_inputs?: { id?: string; label?: string; watts?: number }[];
   history?: (Telemetry & { ts: number })[];
+  /**
+   * Open on purpose: telemetry is a vendor map on the server too
+   * (StatusSnapshot.Telemetry map[string]any in internal/server/status_types.go);
+   * Jackery, Siseli, EcoFlow and BLE BMS each add their own keys.
+   */
   [key: string]: unknown;
 };
 
@@ -121,11 +128,28 @@ export type CloudDevice = {
   source?: string;
 };
 
+/** Fleet poller health. Mirrors Go `RuntimeHealth` (internal/server/status_types.go). */
+export type RuntimeHealth = {
+  state: string;
+  error: unknown;
+  last_poll_ts: unknown;
+};
+
+/**
+ * `/api/status` document (also streamed over /ws).
+ *
+ * Wire contract: mirrors `StatusSnapshot` in internal/server/status_types.go.
+ * The top-level key set is closed and pinned by
+ * internal/server/testdata/wire_contract.json (Go TestWireContractKeys and
+ * tests/wire_contract.test.mjs fail on drift). Nested vendor objects stay open.
+ */
 export type StatusSnapshot = {
   connection_status?: string;
-  connection_error?: string;
+  connection_error?: string | null;
   source?: string;
+  backend?: string;
   last_update_ts?: number | null;
+  low_battery_threshold?: number | null;
   mock_mode?: boolean;
   device?: {
     name?: string;
@@ -136,6 +160,7 @@ export type StatusSnapshot = {
     model_code?: number | string;
   } | null;
   telemetry?: Telemetry | null;
+  history?: (Telemetry & { ts?: number | null })[];
   battery_packs?: BatteryPack[];
   siseli_controls?: SiseliControl[];
   energy?: {
@@ -148,7 +173,6 @@ export type StatusSnapshot = {
     };
     today_savings?: unknown;
     cost_plan?: { currency?: string };
-    [key: string]: unknown;
   };
   cloud?: {
     devices?: CloudDevice[];
@@ -171,13 +195,18 @@ export type StatusSnapshot = {
     live_controls?: string[];
     ignore_inverter_soc?: boolean;
     calc_grid?: boolean;
-    [key: string]: unknown;
   };
-  inverter_watchdog?: {
-    consecutive_attempts?: number;
-    error_message?: string;
-  };
-  [key: string]: unknown;
+  siseli?: RuntimeHealth;
+  ecoflow?: RuntimeHealth;
+  inverter_watchdog?: WatchdogSummary;
+};
+
+/** AC auto-recovery state. Mirrors Go `WatchdogSummary` (internal/server/status_types.go). */
+export type WatchdogSummary = {
+  consecutive_attempts?: number;
+  error_message?: string | null;
+  last_attempt_ts?: number;
+  hw_trip_active?: boolean;
 };
 
 export type TabName =
@@ -200,3 +229,112 @@ export const VALID_TABS: ReadonlySet<TabName> = new Set([
   'settings',
   'ble',
 ]);
+
+// ---- Device tab API rows (shared by tabs/device/* cards) ----
+
+/** A Siseli inverter the user can link a pack / EcoFlow unit to (subset of CloudDevice). */
+export type InverterOption = { device_id: string; device_sn?: string; name?: string };
+
+/** `/api/ecoflow/credentials` devices[] row. */
+export type EcoflowDevice = {
+  sn?: string;
+  raw_sn?: string;
+  alias?: string;
+  device_type?: string;
+  capacity_wh?: number | null;
+  siseli_device_sn?: string | null;
+  roles?: string[] | null;
+};
+
+/** `/api/bms/saved` row: live values live under `reading` (no top-level `online`). */
+export type BmsPack = {
+  mac?: string;
+  alias?: string;
+  capacity_wh?: number | null;
+  siseli_device_sn?: string | null;
+  error?: string | null;
+  last_seen_ts?: number | null;
+  reading?: { soc_pct?: number | null; error?: string | null; ts?: number | null };
+};
+
+/** `/api/devices/params` row. */
+export type DeviceParam = {
+  key: string;
+  value?: number | null;
+  source?: string;
+  unit?: string;
+  label?: string;
+  n_samples?: number;
+  note?: string;
+};
+
+// ---- Wire-contract mirrors of Go structs ----
+// Each type below mirrors a Go struct field-for-field (JSON keys). The key
+// sets are pinned by internal/server/testdata/wire_contract.json; Go
+// TestWireContractKeys and tests/wire_contract.test.mjs fail on drift.
+
+/** One `/api/forecast` `forecast[]` hour. Mirrors Go `forecast.HourRow` (internal/forecast/hour_row.go). */
+export type ForecastHour = {
+  ts: number;
+  duration_h: number;
+  solar_w: number;
+  ghi_w_m2: number;
+  solar_w_raw: number;
+  solar_shade_factor: number;
+  solar_w_uncapped: number;
+  solar_capped: boolean;
+  solar_source: string;
+  load_w: number;
+  cloud_cover_pct: number;
+  predicted_soc: number;
+  extra_load_w_applied: number;
+};
+
+/** `/api/smart_charge/config` `config`. Mirrors Go `automation.SmartSettings` (internal/automation/smart_supervisor.go). */
+export type SmartChargeConfig = {
+  mode: 'off' | 'test' | 'active';
+  target_sunrise_soc_pct: number;
+  max_charge_w: number;
+  kasa_device_host: string;
+  max_on_duration_minutes: number;
+  claude_enabled: boolean;
+};
+
+/** `/api/solar_charge/config` `config`. Mirrors Go `automation.SolarSettings` (internal/automation/solar_settings.go). */
+export type SolarChargeConfig = {
+  mode: 'off' | 'test' | 'active';
+  kasa_device_host: string | null;
+  car_load_w: number;
+  comfort_high_pct: number;
+  comfort_low_pct: number;
+  min_hold_s: number;
+  surplus_buffer_w: number;
+  on_hysteresis_pp: number;
+  safety_margin_pp: number;
+  no_load_verify_delay_s: number;
+  no_load_threshold_w: number;
+  no_load_cooldown_s: number;
+  inverter_protect_load_w: number;
+  inverter_protect_cooldown_s: number;
+  max_system_load_w: number;
+  balance_every_days: number;
+  balance_target_main_pct: number;
+  balance_spread_trigger_pp: number;
+  balance_max_window_days: number;
+};
+
+/** Solar-charge controller state. Mirrors Go `automation.SolarState` (internal/automation/solar_supervisor.go). */
+export type SolarChargeState = {
+  plug_is_on: boolean;
+  last_toggle_ts: number;
+  last_overload_ts: number;
+  verify_pre_output_w: number | null;
+  verify_deadline_ts: number;
+  learned_load_w: number | null;
+  plug_power_w: number | null;
+  plug_power_ts: number;
+  no_load_cooldown_until: number;
+  balance_opened_ts: number | null;
+  pending: boolean;
+  last_error: string;
+};

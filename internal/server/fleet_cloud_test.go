@@ -43,7 +43,7 @@ func TestSiseliCloudFleet(t *testing.T) {
 	s, h := testServer(t)
 	bad := &atomic.Bool{}
 	portal := siseliPortal(t, bad)
-	s.SiseliHTTP, s.SiseliBaseURL = portal.Client(), portal.URL
+	s.FleetIO.SiseliHTTP, s.FleetIO.SiseliBaseURL = portal.Client(), portal.URL
 	token := contractToken(t, h)
 	v := contractJSON(t, h, "GET", "/api/siseli/credentials", "", token, 200)
 	if v["has_credentials"] != false || v["local_running"] != false || v["local_retired"] != true {
@@ -132,7 +132,7 @@ func (m *fakeMQTT) Start(_ ecoflow.MQTTOptions, cb ecoflow.MQTTCallbacks) (ecofl
 func TestEcoFlowFleetAndSiseliOverlay(t *testing.T) {
 	s, h := testServer(t)
 	doer, mqtt := &ecoflowHTTP{}, &fakeMQTT{}
-	s.EcoFlowHTTP, s.EcoFlowMQTT = doer, mqtt
+	s.FleetIO.EcoFlowHTTP, s.FleetIO.EcoFlowMQTT = doer, mqtt
 	token := contractToken(t, h)
 	v := contractJSON(t, h, "GET", "/api/ecoflow/credentials", "", token, 200)
 	if v["has_credentials"] != false || v["reconnect"] == nil {

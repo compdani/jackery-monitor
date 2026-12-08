@@ -1,0 +1,119 @@
+{
+  "ForecastHour": {
+    "go": "internal/forecast.HourRow",
+    "ts": "ui/src/lib/types.ts#ForecastHour",
+    "keys": [
+      "cloud_cover_pct",
+      "duration_h",
+      "extra_load_w_applied",
+      "ghi_w_m2",
+      "load_w",
+      "predicted_soc",
+      "solar_capped",
+      "solar_shade_factor",
+      "solar_source",
+      "solar_w",
+      "solar_w_raw",
+      "solar_w_uncapped",
+      "ts"
+    ]
+  },
+  "RuntimeHealth": {
+    "go": "internal/server.RuntimeHealth",
+    "ts": "ui/src/lib/types.ts#RuntimeHealth",
+    "keys": [
+      "error",
+      "last_poll_ts",
+      "state"
+    ]
+  },
+  "SmartChargeConfig": {
+    "go": "internal/automation.SmartSettings",
+    "ts": "ui/src/lib/types.ts#SmartChargeConfig",
+    "keys": [
+      "claude_enabled",
+      "kasa_device_host",
+      "max_charge_w",
+      "max_on_duration_minutes",
+      "mode",
+      "target_sunrise_soc_pct"
+    ]
+  },
+  "SolarChargeConfig": {
+    "go": "internal/automation.SolarSettings",
+    "ts": "ui/src/lib/types.ts#SolarChargeConfig",
+    "keys": [
+      "balance_every_days",
+      "balance_max_window_days",
+      "balance_spread_trigger_pp",
+      "balance_target_main_pct",
+      "car_load_w",
+      "comfort_high_pct",
+      "comfort_low_pct",
+      "inverter_protect_cooldown_s",
+      "inverter_protect_load_w",
+      "kasa_device_host",
+      "max_system_load_w",
+      "min_hold_s",
+      "mode",
+      "no_load_cooldown_s",
+      "no_load_threshold_w",
+      "no_load_verify_delay_s",
+      "on_hysteresis_pp",
+      "safety_margin_pp",
+      "surplus_buffer_w"
+    ]
+  },
+  "SolarChargeState": {
+    "go": "internal/automation.SolarState",
+    "ts": "ui/src/lib/types.ts#SolarChargeState",
+    "keys": [
+      "balance_opened_ts",
+      "last_error",
+      "last_overload_ts",
+      "last_toggle_ts",
+      "learned_load_w",
+      "no_load_cooldown_until",
+      "pending",
+      "plug_is_on",
+      "plug_power_ts",
+      "plug_power_w",
+      "verify_deadline_ts",
+      "verify_pre_output_w"
+    ]
+  },
+  "StatusSnapshot": {
+    "go": "internal/server.StatusSnapshot",
+    "ts": "ui/src/lib/types.ts#StatusSnapshot",
+    "keys": [
+      "backend",
+      "battery_packs",
+      "cloud",
+      "connection_error",
+      "connection_status",
+      "device",
+      "device_prefs",
+      "ecoflow",
+      "energy",
+      "history",
+      "inverter_watchdog",
+      "last_update_ts",
+      "low_battery_threshold",
+      "mock_mode",
+      "siseli",
+      "siseli_controls",
+      "source",
+      "telemetry"
+    ]
+  },
+  "WatchdogSummary": {
+    "go": "internal/server.WatchdogSummary",
+    "ts": "ui/src/lib/types.ts#WatchdogSummary",
+    "keys": [
+      "consecutive_attempts",
+      "error_message",
+      "hw_trip_active",
+      "last_attempt_ts"
+    ]
+  }
+}

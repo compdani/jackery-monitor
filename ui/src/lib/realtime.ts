@@ -1,4 +1,4 @@
-import { connectMonitorRealtime } from '../../../web/realtime.js';
+import { connectMonitorRealtime } from './realtimeTransport.js';
 import { api } from './api';
 import { live } from './stores/live.svelte';
 import type { StatusSnapshot } from './types';

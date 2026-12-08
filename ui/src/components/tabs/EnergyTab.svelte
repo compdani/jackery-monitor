@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { resetRealtimeQueries } from '../../../../web/realtime.js';
+  import { resetRealtimeQueries } from '$lib/realtimeTransport.js';
   import { onMount } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { api } from '$lib/api';
@@ -13,7 +13,14 @@
     writeEnergyChartStyle,
     type EnergyChartStyle,
   } from '$lib/prefs';
-  import { drawEnergyChart, energyCompareColor, setEnergyChartStyle } from '$lib/charts/canvas';
+  import {
+    attachCanvasChart,
+    drawEnergyChart,
+    energyCompareColor,
+    setEnergyChartStyle,
+    type EnergyChartInput,
+    type EnergyChartPoint,
+  } from '$lib/charts/canvas';
 
   type DailyRow = {
     date?: string;
@@ -32,7 +39,7 @@
   type HistorySeries = {
     device_sn: string;
     name: string;
-    history: unknown[];
+    history: EnergyChartPoint[];
     bucket_s?: number;
   };
 
@@ -251,7 +258,7 @@
             device_sn: sn,
           });
           try {
-            const j = await api<{ history?: unknown[]; bucket_s?: number }>(
+            const j = await api<{ history?: EnergyChartPoint[]; bucket_s?: number }>(
               `/energy/history?${q}`,
             );
             return {
@@ -324,14 +331,16 @@
     };
   });
 
-  function attachEnergyChart(payload: { hours: number; series: HistorySeries[] } | null) {
-    return (_canvas: HTMLCanvasElement) => {
-      setEnergyChartStyle(chartStyle);
-      drawEnergyChart(
-        payload ? { ...payload, chart_style: chartStyle } : { history: [], chart_style: chartStyle },
-      );
-    };
-  }
+  const energyChartInput = $derived<EnergyChartInput>(
+    historyPayload
+      ? { ...historyPayload, chart_style: chartStyle }
+      : { history: [], chart_style: chartStyle },
+  );
+
+  const renderEnergyChart = (input: EnergyChartInput, canvas: HTMLCanvasElement) => {
+    setEnergyChartStyle(input?.chart_style);
+    drawEnergyChart(input, canvas);
+  };
 
   function setHours(h: number) {
     hours = h;
@@ -348,11 +357,7 @@
     chartStyle = style;
     writeEnergyChartStyle(style);
     setEnergyChartStyle(style);
-    drawEnergyChart(
-      historyPayload
-        ? { ...historyPayload, chart_style: chartStyle }
-        : { history: [], chart_style: chartStyle },
-    );
+    // The chart's {@attach} re-draws because energyChartInput depends on chartStyle.
   }
 
   function divertedKwh(row: DailyRow): number | null {
@@ -585,7 +590,7 @@
     <canvas
       id="chart-energy"
       class="chart chart-tall"
-      {@attach attachEnergyChart(historyPayload)}
+      {@attach attachCanvasChart(renderEnergyChart, energyChartInput)}
     ></canvas>
   </section>
 

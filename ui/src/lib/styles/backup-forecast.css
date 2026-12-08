@@ -1,0 +1,421 @@
+/* ===========================================================================
+   Backup & restore (Settings tab).
+   - .backup-runs / .backup-run rows show daily run history.
+   - .backup-snap rows let the user pick a snapshot to restore.
+   - Status pills reuse the dashboard color tokens (accent green for
+     success, danger for fail, accent-3 amber for skipped).
+   ======================================================================== */
+
+.backup-runs, .backup-snapshots {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.backup-run, .backup-snap {
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+}
+.backup-snap-bad { border-color: var(--danger); }
+
+.backup-run-head, .backup-snap-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 4px;
+  flex-wrap: wrap;
+}
+.backup-run-ts { font-size: 12px; color: var(--text-dim); }
+.backup-run-body, .backup-snap-body { font-size: 13px; color: var(--text); }
+
+.backup-pill {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .02em;
+  text-transform: uppercase;
+}
+.backup-pill-ok   { background: rgba(74,222,128,.16);  color: var(--pow-green);   }
+.backup-pill-warn { background: rgba(251,191,36,.16);  color: var(--accent-3); }
+.backup-pill-err  { background: var(--danger-soft);    color: var(--danger);   }
+
+.backup-snap-files {
+  border-top: 1px dashed var(--border);
+  margin-top: 8px;
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.backup-file-pick {
+  font-size: 12px;
+  color: var(--text-dim);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.backup-file-pick code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+/* Inline status messages — color-coded by data-kind. */
+.hint[data-kind="ok"]  { color: var(--pow-green); }
+.hint[data-kind="err"] { color: var(--danger); }
+
+/* Auto-discovery panel — shown above the credentials form when no
+   backup destination is configured yet. Lists SMB hosts found on the
+   local subnet so the user can click instead of typing an IP. */
+.backup-discover {
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  margin-bottom: 12px;
+}
+.backup-discover-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.backup-discover-head strong { font-size: 13px; }
+.backup-discover-head .hint  { margin-left: auto; }
+.backup-discover-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.backup-discover-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 80ms ease;
+}
+.backup-discover-list li:hover { background: var(--surface-3, rgba(255,255,255,.04)); }
+.backup-discover-list .nas-name {
+  font-weight: 500;
+  color: var(--text);
+}
+.backup-discover-list .nas-ip {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.btn-tiny {
+  font-size: 11px;
+  padding: 2px 8px;
+  height: auto;
+  line-height: 1.6;
+}
+
+/* Manual location override card on the Forecast tab. Mode toggle
+   (search vs raw coords), search results list with hover, and the
+   side-by-side lat/lon entry row. */
+.manual-loc-mode {
+  display: flex;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+.manual-loc-mode label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-size: 13px;
+}
+.manual-loc-pane { margin-top: 4px; }
+.manual-loc-results {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 240px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+.manual-loc-results:empty { display: none; }
+.manual-loc-results li {
+  padding: 8px 10px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-bottom: 1px solid var(--border);
+  transition: background 80ms ease;
+}
+.manual-loc-results li:last-child { border-bottom: none; }
+.manual-loc-results li:hover { background: var(--surface-3, rgba(255,255,255,.04)); }
+.manual-loc-results .loc-name { font-weight: 500; color: var(--text); }
+.manual-loc-results .loc-meta { font-size: 12px; color: var(--text-dim); }
+.manual-loc-coord-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.manual-loc-coord-row label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+
+/* "Forecasting for: <city> (lat, lon)" line under the chart title.
+   Tight margin so it visually belongs to the header rather than
+   floating above the chart. */
+.forecast-current-loc {
+  margin: -4px 0 10px 0;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.forecast-current-loc .loc-name { color: var(--text); font-weight: 500; }
+.forecast-current-loc .loc-coords { font-variant-numeric: tabular-nums; }
+
+/* Per-day strip — up to seven compact tiles above the forecast chart.
+   Headline numbers only: start→end SOC and total solar kWh, with a
+   warning marker if SOC bottoms at 0 during the day. Wraps on narrow
+   viewports. */
+.forecast-day-strip {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0 0 14px 0;
+}
+@media (max-width: 1100px) {
+  .forecast-day-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (max-width: 900px) {
+  .forecast-day-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 720px) {
+  .forecast-day-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.forecast-day-tile {
+  background: var(--bg-elev-2, rgba(255,255,255,.03));
+  border: 1px solid var(--border, rgba(255,255,255,.08));
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-variant-numeric: tabular-nums;
+}
+.forecast-day-tile .fdt-label {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: .08em;
+  color: var(--text-mute);
+  font-weight: 600;
+}
+.forecast-day-tile .fdt-soc {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text);
+  font-family: var(--font-mono, monospace);
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+}
+.forecast-day-tile .fdt-soc small { color: var(--text-dim); font-weight: 500; font-size: 12px; }
+.forecast-day-tile .fdt-arrow { color: var(--text-mute); font-weight: 400; }
+.forecast-day-tile .fdt-solar {
+  font-size: 12px;
+  color: var(--text-dim);
+  font-family: var(--font-mono, monospace);
+  text-align: center;
+  margin-top: 4px;
+}
+/* Trajectory arc: each point is a label-above-value pair, spread
+   across the full tile width so the eye can scan left-to-right
+   through NOW → SUNSET → MIDNIGHT → SUNRISE without the values
+   bunching at the left edge. */
+.forecast-day-tile .fdt-arc {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  width: 100%;
+  gap: 4px 8px;
+  font-variant-numeric: tabular-nums;
+}
+.forecast-day-tile .fdt-pt {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.1;
+}
+.forecast-day-tile .fdt-pt-label {
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  color: var(--text-mute);
+  font-weight: 500;
+}
+.forecast-day-tile .fdt-pt-value {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+  font-family: var(--font-mono, monospace);
+}
+.forecast-day-tile .fdt-pt-value small {
+  color: var(--text-dim);
+  font-weight: 500;
+  font-size: 10px;
+}
+/* Color cues: green border when SOC stays comfortably above 20 all
+   day, amber when min dips into the 10-30 band (running thin),
+   red when SOC bottoms at 0 (depleted). The dashboard's existing
+   accent palette so the colors mean the same thing as elsewhere. */
+.forecast-day-tile.tile-good { border-color: rgba(74, 222, 128, .35); }
+.forecast-day-tile.tile-warn { border-color: rgba(251, 191, 36, .45); }
+.forecast-day-tile.tile-bad  { border-color: rgba(239, 68, 68, .55); background: rgba(239, 68, 68, .04); }
+.forecast-day-tile.tile-bad .fdt-warn {
+  color: #f87171;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+
+/* Sunset/sunrise prediction-vs-actual table on the Forecast tab.
+   Compact row layout with grouped header showing pred / actual /
+   error per phase. Error cell color codes magnitude so the eye
+   catches misses at a glance. */
+.acc-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+.acc-table th, .acc-table td {
+  padding: 6px 10px;
+  text-align: right;
+  border-bottom: 1px solid var(--border, rgba(255,255,255,.06));
+}
+.acc-table th:first-child, .acc-table td:first-child {
+  text-align: left;
+  color: var(--text-dim);
+}
+.acc-table thead th {
+  font-weight: 500;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  font-size: 11px;
+}
+.acc-table .acc-group {
+  text-align: center;
+  border-left: 1px solid var(--border, rgba(255,255,255,.06));
+  padding-bottom: 2px;
+}
+.acc-table .acc-subhead th {
+  border-bottom: 1px solid var(--border, rgba(255,255,255,.10));
+  padding-top: 0;
+  font-size: 10px;
+}
+.acc-table .acc-subhead th:nth-child(2),
+.acc-table tbody td:nth-child(2) {
+  border-left: 1px solid var(--border, rgba(255,255,255,.06));
+}
+.acc-table .acc-subhead th:nth-child(5),
+.acc-table tbody td:nth-child(5) {
+  border-left: 1px solid var(--border, rgba(255,255,255,.06));
+}
+.acc-table tbody td.acc-err-good   { color: #4ade80; }
+.acc-table tbody td.acc-err-warn   { color: #facc15; }
+.acc-table tbody td.acc-err-bad    { color: #f87171; }
+.acc-table tbody td.acc-missing    { color: var(--text-dim); }
+/* Stale rows: predictions made by older code (before the latest
+   forecaster cutoff). Shown for context but visually muted, and the
+   error cells lose their green/yellow/red tint so the eye doesn't
+   read them as comparable to current performance. */
+.acc-table tbody tr.acc-row-stale td { color: var(--text-mute); opacity: .6; }
+.acc-table tbody tr.acc-row-stale td.acc-err-good,
+.acc-table tbody tr.acc-row-stale td.acc-err-warn,
+.acc-table tbody tr.acc-row-stale td.acc-err-bad { color: var(--text-mute); }
+/* Visual group separator when Target changes in the accuracy sample table. */
+.acc-table tbody tr.acc-group-start td {
+  border-top: 2px solid var(--border, rgba(255,255,255,.16));
+}
+.acc-table tbody tr:first-child.acc-group-start td {
+  border-top: none;
+}
+/* Compact ≤6h / ≤24h / ≤72h / >72h MAE+bias strip on Forecast accuracy. */
+.acc-bucket-strip {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin: 0 0 12px 0;
+}
+@media (max-width: 720px) {
+  .acc-bucket-strip { grid-template-columns: 1fr 1fr; }
+}
+.acc-stale-badge {
+  display: inline-block;
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  color: var(--text-mute);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 1px 5px;
+  margin-left: 6px;
+  vertical-align: 1px;
+}
+
+/* Three-up summary row above the daily-accuracy table: per-phase MAE
+   plus an overall hit-rate score for the selected window. */
+.acc-summary {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin: 0 0 14px 0;
+}
+.acc-summary-tile {
+  background: var(--surface-2, rgba(255,255,255,.03));
+  border: 1px solid var(--border, rgba(255,255,255,.06));
+  border-radius: 6px;
+  padding: 8px 12px;
+}
+.acc-summary-label {
+  font-size: 11px;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  margin-bottom: 4px;
+}
+.acc-summary-value {
+  font-size: 22px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  font-family: var(--font-mono, monospace);
+}
+.acc-summary-value small {
+  font-size: 12px;
+  color: var(--text-dim);
+  margin-left: 4px;
+  font-weight: 400;
+  font-family: var(--font-sans, sans-serif);
+}
+.acc-summary-sub {
+  font-size: 11px;
+  color: var(--text-dim);
+  margin-top: 2px;
+}
+@media (max-width: 720px) {
+  .acc-summary { grid-template-columns: 1fr; }
+}

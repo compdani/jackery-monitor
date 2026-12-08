@@ -3,6 +3,7 @@ package forecast
 import (
 	"context"
 	"fmt"
+	"github.com/compdani/jackery-monitor/internal/num"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -26,11 +27,11 @@ func TestSolarFetchCacheAndRateLimit(t *testing.T) {
 	c := &SolarClient{BaseURL: srv.URL}
 	fetch := func() SolarEstimate { return c.Fetch(context.Background(), 37, -122, 20, 0, 2, -7*3600, "") }
 	out := fetch()
-	if out.Error != "" || len(out.Hourly) != 2 || Number(out.Hourly[0], "watts") != 200 {
+	if out.Error != "" || len(out.Hourly) != 2 || num.FloatFrom(out.Hourly[0], "watts") != 200 {
 		t.Fatal(out)
 	}
 	want := time.Date(2024, 7, 1, 15, 0, 0, 0, time.UTC).Unix()
-	if int64(Number(out.Hourly[0], "ts")) != want {
+	if int64(num.FloatFrom(out.Hourly[0], "ts")) != want {
 		t.Fatal(out)
 	}
 	fetch()

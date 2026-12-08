@@ -52,6 +52,10 @@ func NormalizeSolar(raw map[string]any) map[string]any {
 	return out
 }
 
+// SolarState is the solar-charge controller state.
+//
+// Wire contract: mirrored by SolarChargeState in ui/src/lib/types.ts and pinned by
+// internal/server/testdata/wire_contract.json.
 type SolarState struct {
 	On            bool     `json:"plug_is_on"`
 	Toggle        float64  `json:"last_toggle_ts"`

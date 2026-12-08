@@ -1,5 +1,5 @@
-import { readRealtimeQuery } from '../../../web/realtime.js';
-/** Single seam for FastAPI feature routes. Swap API_BASE later for /japi. */
+import { readRealtimeQuery } from './realtimeTransport.js';
+/** Single seam for Go server /api routes. */
 
 export const API_BASE = '/api';
 
@@ -35,15 +35,22 @@ export function apiDetail(j: unknown, fallback = 'Request failed'): string {
 type AuthClearHandler = () => void;
 let onUnauthorized: AuthClearHandler | null = null;
 
-/** Register a callback when any API call returns 401 (except auth endpoints). */
+/**
+ * Register a callback when any API call returns 401 (except auth endpoints).
+ * Every /api request goes through `api()` (the assistant chat + attachment
+ * uploads included), so this is the one place a lost session is handled.
+ */
 export function setUnauthorizedHandler(handler: AuthClearHandler | null) {
   onUnauthorized = handler;
 }
 
-export async function api<T = unknown>(
-  path: string,
-  init: RequestInit = {},
-): Promise<T> {
+export type ApiInit = RequestInit & {
+  /** Error message when a failed response carries no detail (default `HTTP <status>`). */
+  errorFallback?: (status: number) => string;
+};
+
+export async function api<T = unknown>(path: string, apiInit: ApiInit = {}): Promise<T> {
+  const { errorFallback, ...init } = apiInit;
   const url = path.startsWith('http')
     ? path
     : `${API_BASE}${path.startsWith('/') ? path : `/${path}`}`;
@@ -75,7 +82,7 @@ export async function api<T = unknown>(
     if (response.status === 401 && !path.includes('/auth/')) {
       onUnauthorized?.();
     }
-    throw new ApiError(response.status, apiDetail(data, `HTTP ${response.status}`));
+    throw new ApiError(response.status, apiDetail(data, errorFallback?.(response.status) ?? `HTTP ${response.status}`));
   }
   return data as T;
 }

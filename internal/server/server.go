@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/compdani/jackery-monitor/internal/num"
 	"io"
 	"net/http"
 	"os"
@@ -19,64 +20,64 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/compdani/jackery-monitor/internal/automation"
 	"github.com/compdani/jackery-monitor/internal/ble"
-	"github.com/compdani/jackery-monitor/internal/bridge"
 	"github.com/compdani/jackery-monitor/internal/ecoflow"
-	"github.com/compdani/jackery-monitor/internal/forecast"
+	"github.com/compdani/jackery-monitor/internal/jackery"
 	"github.com/compdani/jackery-monitor/internal/kasa"
+	"github.com/compdani/jackery-monitor/internal/ota"
 	"github.com/compdani/jackery-monitor/internal/siseli"
 	"github.com/compdani/jackery-monitor/internal/store"
+	"github.com/compdani/jackery-monitor/internal/tesla/teslasvc"
 	"github.com/pocketbase/pocketbase/core"
 )
 
+// Server is the HTTP seam over PocketBase plus the device runtimes. Exported
+// fields are the dependencies main (and tests) inject; everything else is
+// runtime state owned by one subsystem struct.
 type Server struct {
+	Store     *store.Store
+	Key       []byte
+	PublicDir string
+	// Cloud is the Jackery cloud client; nil disables polling and RPC routes.
+	Cloud jackery.Client
+	// CFAccess verifies Cloudflare Access assertions when configured.
+	CFAccess *CFAccess
+	// FleetIO holds the fleet transports; tests inject fakes so they never
+	// reach real accounts or radios.
+	FleetIO FleetIO
+
+	setupMu       sync.Mutex
+	live          liveState // active cloud snapshot + cached device rows
 	realtime      realtimeState
 	energyReads   energyReadCache
 	liveHistories liveHistoryCache
 	actions       actionArbiter
+	fleet         fleetRuntime
+	controllers   controllerRuntime
+	charge        chargeRuntime // smart + solar charge controllers
+	rescue        rescueRuntime
 	watchdog      watchdogRuntime
 	f7            f7Runtime
-	SmartPlug     SmartPlug
-	SmartForecast SmartForecastSource
-	RescueSwitch  automation.Switch
-	rescue        rescueRuntime
-	solarStarted  map[string]bool
-	solar         smartRuntime
-	smart         smartRuntime
-	AIHTTP        *http.Client
-	Store         *store.Store
-	Bridge        bridge.Client
-	PublicDir     string
-	Key           []byte
-	assistant     assistantRuntime
-	controllers   controllerRuntime
-	setupMu       sync.Mutex
-	mu            sync.RWMutex
-	snapshot      map[string]any
-	tesla         teslaRuntime
-	route         routeRuntime
-	// Weather and SolarForecast are injectable for fixture HTTP tests.
-	Weather       *forecast.WeatherClient
-	SolarForecast *forecast.SolarClient
 	forecasts     forecastRuntime
-	// KasaBackend replaces the native LAN transport in tests.
-	KasaBackend kasa.Backend
-	fleet       fleetRuntime
-	// Fleet transports are injectable so tests never reach real accounts or radios.
+	ai            aiRuntime // assistant chat + advisor
+	backups       backupRuntime
+	route         routeRuntime
+	tesla         teslasvc.Service
+	teslaOnce     sync.Once
+	ota           *ota.Manager
+	otaOnce       sync.Once
+}
+
+// FleetIO is the set of fleet transports. Zero values select the real
+// network/radio implementations.
+type FleetIO struct {
+	// Kasa replaces the native LAN transport.
+	Kasa          kasa.Backend
 	SiseliHTTP    siseli.HTTPDoer
 	SiseliBaseURL string
 	EcoFlowHTTP   ecoflow.HTTPDoer
 	EcoFlowMQTT   ecoflow.MQTTTransport
-	BLEAdapter    ble.Adapter
-	// AnthropicBaseURL redirects Anthropic calls to a fixture in tests.
-	AnthropicBaseURL string
-	advisor          advisorRuntime
-	// CFAccess verifies Cloudflare Access assertions when configured.
-	CFAccess *CFAccess
-	backups  backupRuntime
-	// RestoreBackup replaces PocketBase's restore-and-restart in tests.
-	RestoreBackup func(context.Context, string) error
+	BLE           ble.Adapter
 }
 
 func (s *Server) Register(e *core.ServeEvent) {
@@ -332,17 +333,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := r.URL.Path
-	if strings.HasPrefix(p, "/api/ble/") {
-		// The inspector handler owns its request bodies and status codes.
-		s.bmsInit().sessions.Handler().ServeHTTP(w, r)
-		return
-	}
-	// Multipart upload and the other update endpoints (owns its body).
-	if s.otaRoutes(w, r) {
-		return
-	}
-	if p == "/api/assistant/attachments" && r.Method == "POST" {
-		s.uploadAttachment(w, r)
+	if s.dispatchTable(rawBodyRoutes, w, r, nil) {
 		return
 	}
 	var b map[string]any
@@ -368,151 +359,89 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 200, map[string]any{"ok": true, "view_device_id": id})
 		return
 	}
-	rpc := map[string]string{"/api/reconnect": "connect", "/api/set_output": "set_output", "/api/pause_polling": "pause_polling", "/api/resume_polling": "resume_polling", "/api/select_device": "select_device", "/api/auth/status": "auth_status", "/api/auth/credentials": "set_credentials", "/api/auth/forget": "clear_credentials", "/api/events": "get_events", "/api/debug/raw_props": "get_raw_props", "/api/devices/probe_results": "probe_results", "/api/devices/probe_now": "cloud_probe", "/api/debug/cloud_probe": "cloud_probe"}
-	if method, ok := rpc[p]; ok {
-		expected := "POST"
-		if p == "/api/auth/status" || p == "/api/events" || strings.HasPrefix(p, "/api/debug/") || p == "/api/devices/probe_results" {
-			expected = "GET"
-		}
-		if r.Method != expected {
-			fail(w, 405, "method not allowed")
-			return
-		}
-		if s.Bridge == nil {
-			fail(w, 503, "device bridge unavailable")
-			return
-		}
-		if p == "/api/set_output" {
-			port := str(b, "port")
-			on, ok := b["on"].(bool)
-			_ = on
-			if !ok || (port != "ac" && port != "dc" && port != "usb" && port != "car") {
-				fail(w, 400, "valid port and boolean on required")
-				return
-			}
-		}
-		if b == nil {
-			b = map[string]any{}
-		}
-		{
-			for k, values := range r.URL.Query() {
-				if _, exists := b[k]; !exists && len(values) > 0 {
-					b[k] = values[len(values)-1]
-				}
-			}
-		}
-		if p == "/api/set_output" && str(b, "port") == "ac" && b["on"] == false {
-			sn := str(b, "device_sn")
-			if sn == "" {
-				s.mu.RLock()
-				d, _ := s.snapshot["device"].(map[string]any)
-				sn = str(d, "device_sn")
-				s.mu.RUnlock()
-			}
-			done := s.watchdogUserOff(sn)
-			defer done()
-		}
-		out, e := s.Bridge.Call(r.Context(), method, b)
-		if e != nil {
-			fail(w, 502, "bridge: "+e.Error())
-			return
-		}
-		if out == nil {
-			out = map[string]any{"ok": true}
-		}
-		if p == "/api/events" {
-			since, _ := strconv.ParseFloat(str(b, "since"), 64)
-			events, err := s.f7Events(since)
-			if err != nil {
-				storageError(w, err)
-				return
-			}
-			switch rows := out["events"].(type) {
-			case []map[string]any:
-				events = append(events, rows...)
-			case []any:
-				for _, v := range rows {
-					if e, ok := v.(map[string]any); ok {
-						events = append(events, e)
-					}
-				}
-			}
-			sort.SliceStable(events, func(i, j int) bool { return forecast.Number(events[i], "ts") < forecast.Number(events[j], "ts") })
-			limit, _ := strconv.Atoi(str(b, "limit"))
-			if limit <= 0 {
-				limit = 100
-			}
-			limit = min(limit, 500)
-			out["events"] = events[max(0, len(events)-limit):]
-		}
-
-		jsonOut(w, 200, out)
+	if rpcRoute, ok := cloudRPCRoutes[p]; ok {
+		s.serveCloudRPC(w, r, rpcRoute, b)
 		return
 	}
-	if s.teslaRoutes(w, r, b) {
-		return
-	}
-	if s.routePlanRoutes(w, r, b) {
-		return
-	}
-	if s.solarChargeRoutes(w, r, b) {
-		return
-	}
-	if s.smartChargeRoutes(w, r, b) {
-		return
-	}
-	if s.rescueRoutes(w, r, b) {
-		return
-	}
-	if s.f7Routes(w, r, b) {
-		return
-	}
-	if s.watchdogRoutes(w, r, b) {
-		return
-	}
-	if s.siseliRoutes(w, r, b) || s.ecoflowRoutes(w, r, b) || s.bmsRoutes(w, r, b) {
-		return
-	}
-	if s.kasaRoutes(w, r, b) {
-		return
-	}
-	if s.automationRoutes(w, r, b) {
-		return
-	}
-	if s.forecastRoutes(w, r, b) {
-		return
-	}
-	if s.predictionRoutes(w, r) {
-		return
-	}
-	if s.resources(w, r, b) {
-		return
-	}
-	if s.packRoutes(w, r) {
-		return
-	}
-	if s.energyMutation(w, r, b) {
-		return
-	}
-	if s.energy(w, r) {
-		return
-	}
-	if s.advisorRoutes(w, r) {
-		return
-	}
-	if s.assistantRoutes(w, r, b) {
-		return
-	}
-	if s.aiRoutes(w, r, b) {
-		return
-	}
-	if s.conversations(w, r, b) {
-		return
-	}
-	if s.backupRoutes(w, r, b) {
+	if s.dispatchTable(apiRoutes, w, r, b) {
 		return
 	}
 	fail(w, 501, "Go migration: operation not yet implemented: "+r.Method+" "+p)
+}
+
+// serveCloudRPC forwards a legacy RPC route to the Jackery cloud client,
+// merging query parameters into the body, guarding AC-off for the
+// watchdog and merging local F7 events into /api/events.
+func (s *Server) serveCloudRPC(w http.ResponseWriter, r *http.Request, rpcRoute cloudRPCRoute, b map[string]any) {
+	p := r.URL.Path
+	if r.Method != rpcRoute.method {
+		fail(w, 405, "method not allowed")
+		return
+	}
+	if s.Cloud == nil {
+		fail(w, 503, "device cloud unavailable")
+		return
+	}
+	if p == "/api/set_output" {
+		port := str(b, "port")
+		_, ok := b["on"].(bool)
+		if !ok || (port != "ac" && port != "dc" && port != "usb" && port != "car") {
+			fail(w, 400, "valid port and boolean on required")
+			return
+		}
+	}
+	if b == nil {
+		b = map[string]any{}
+	}
+	// Query parameters fill in what the body does not set.
+	for k, values := range r.URL.Query() {
+		if _, exists := b[k]; !exists && len(values) > 0 {
+			b[k] = values[len(values)-1]
+		}
+	}
+	if p == "/api/set_output" && str(b, "port") == "ac" && b["on"] == false {
+		sn := str(b, "device_sn")
+		if sn == "" {
+			sn = s.live.activeSerial()
+		}
+		done := s.watchdogUserOff(sn)
+		defer done()
+	}
+	out, e := s.Cloud.Call(r.Context(), rpcRoute.rpc, b)
+	if e != nil {
+		fail(w, 502, "cloud: "+e.Error())
+		return
+	}
+	if out == nil {
+		out = map[string]any{"ok": true}
+	}
+	if p == "/api/events" {
+		since, _ := strconv.ParseFloat(str(b, "since"), 64)
+		events, err := s.f7Events(since)
+		if err != nil {
+			storageError(w, err)
+			return
+		}
+		switch rows := out["events"].(type) {
+		case []map[string]any:
+			events = append(events, rows...)
+		case []any:
+			for _, v := range rows {
+				if e, ok := v.(map[string]any); ok {
+					events = append(events, e)
+				}
+			}
+		}
+		sort.SliceStable(events, func(i, j int) bool { return num.FloatFrom(events[i], "ts") < num.FloatFrom(events[j], "ts") })
+		limit, _ := strconv.Atoi(str(b, "limit"))
+		if limit <= 0 {
+			limit = 100
+		}
+		limit = min(limit, 500)
+		out["events"] = events[max(0, len(events)-limit):]
+	}
+
+	jsonOut(w, 200, out)
 }
 func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 	root := s.PublicDir
@@ -539,20 +468,71 @@ func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	http.ServeFile(w, r, filepath.Join(root, "index.html"))
 }
-func (s *Server) status(r *http.Request) map[string]any {
-	s.mu.RLock()
-	out := map[string]any{"connection_status": "disconnected", "connection_error": nil, "device": nil, "telemetry": nil, "last_update_ts": nil, "history": []any{}, "battery_packs": []any{}, "backend": "bridge", "mock_mode": false, "cloud": map[string]any{}, "energy": nil, "low_battery_threshold": 20}
-	if _, native := s.Bridge.(*bridge.Native); native {
+
+// status returns the typed /api/status document for r.
+func (s *Server) status(r *http.Request) StatusSnapshot {
+	out, bad := newStatusSnapshot(s.statusMap(r))
+	if bad != nil {
+		s.Store.App.Logger().Warn("status snapshot fell back to the untyped map", "keys", bad)
+	}
+	return out
+}
+
+// statusMap builds the status document: the active cloud snapshot, the
+// persisted fleet merged in, the viewed device's own rows and health, then
+// fleet overlays and per-device details.
+func (s *Server) statusMap(r *http.Request) map[string]any {
+	out := s.baseStatus()
+	rows, err := s.deviceRows()
+	if err != nil {
+		rows = nil
+	}
+	out["cloud"] = s.statusFleet(out["cloud"], rows)
+	if view := s.statusView(r, rows); view != "" {
+		// Resolve both cloud IDs and serials. Unknown views retain the active
+		// snapshot, matching Python's per-browser fallback contract.
+		if cached := s.findDeviceRow(view, rows); cached != nil {
+			applyViewedDevice(out, view, cached)
+		}
+	}
+	if values, _, err := s.settingValues(); err == nil {
+		out["low_battery_threshold"] = values["low_battery_threshold"]
+	}
+	if d, ok := out["device"].(map[string]any); ok {
+		out["device"] = s.deviceAlias(d)
+	}
+	s.siseliViewStatus(out)
+	s.mergeFleetStatus(out)
+	populateFleetOverview(out)
+	if d, ok := out["device"].(map[string]any); ok {
+		if sn := str(d, "device_sn"); sn != "" {
+			s.statusDetails(out, sn)
+		}
+	}
+	return out
+}
+
+// baseStatus is the status document's defaults overlaid with the active
+// cloud snapshot.
+func (s *Server) baseStatus() map[string]any {
+	out := map[string]any{"connection_status": "disconnected", "connection_error": nil, "device": nil, "telemetry": nil, "last_update_ts": nil, "history": []any{}, "battery_packs": []any{}, "backend": "none", "mock_mode": false, "cloud": map[string]any{}, "energy": nil, "low_battery_threshold": 20}
+	if s.Cloud != nil {
+		// The Python bridge is gone: any configured client is the in-process
+		// Jackery cloud client (or a test fake standing in for it).
 		out["backend"] = "native"
 	}
-	for k, v := range s.snapshot {
+	for k, v := range s.live.snapshotCopy() {
 		out[k] = v
 	}
-	s.mu.RUnlock()
-	// Persisted devices are available immediately after restart, before any
-	// upstream login/poll completes. Merge them with bridge metadata by identity.
+	return out
+}
+
+// statusFleet merges the persisted devices (available immediately after a
+// restart, before any upstream login/poll completes) into the snapshot's
+// cloud section by identity, with their latest telemetry.
+func (s *Server) statusFleet(snapshotCloud any, rows []map[string]any) map[string]any {
 	cloud := map[string]any{}
-	if old, ok := out["cloud"].(map[string]any); ok {
+	if old, ok := snapshotCloud.(map[string]any); ok {
 		for k, v := range old {
 			cloud[k] = v
 		}
@@ -590,104 +570,63 @@ func (s *Server) status(r *http.Request) map[string]any {
 			fleetTelemetry[k] = v
 		}
 	}
-	if rows, err := s.Store.List("devices", "", 0, 1000); err == nil {
-		for _, row := range rows {
-			if d, ok := row["device"].(map[string]any); ok {
-				// A linked EcoFlow keeps persisting its own row but is part of
-				// its Siseli inverter, so it must not reappear in the fleet.
-				if s.ecoflowLinked(str(d, "device_sn")) {
-					continue
-				}
-				addDevice(d)
-				sn := str(d, "device_sn")
-				if fleetTelemetry[sn] == nil {
-					fleetTelemetry[sn] = map[string]any{"telemetry": row["telemetry"], "ts": row["last_update_ts"]}
-				}
+	for _, row := range rows {
+		if d, ok := row["device"].(map[string]any); ok {
+			// A linked EcoFlow keeps persisting its own row but is part of
+			// its Siseli inverter, so it must not reappear in the fleet.
+			if s.ecoflowLinked(str(d, "device_sn")) {
+				continue
+			}
+			addDevice(d)
+			sn := str(d, "device_sn")
+			if fleetTelemetry[sn] == nil {
+				fleetTelemetry[sn] = map[string]any{"telemetry": row["telemetry"], "ts": row["last_update_ts"]}
 			}
 		}
 	}
 	cloud["devices_telemetry"] = fleetTelemetry
 	cloud["devices"] = devices
+	return cloud
+}
+
+// applyViewedDevice replaces the active snapshot's device fields with the
+// viewed device's persisted row. A viewed Siseli/EcoFlow device has its own
+// health, independent of the active cloud snapshot.
+func applyViewedDevice(out map[string]any, view string, cached map[string]any) {
+	if d, ok := cached["device"].(map[string]any); ok {
+		source := str(d, "source")
+		out["source"] = source
+		if source == "siseli" || source == "ecoflow" || strings.HasPrefix(str(d, "device_sn"), "siseli:") || strings.HasPrefix(str(d, "device_sn"), "ecoflow:") {
+			out["connection_status"] = "disconnected"
+			out["connection_error"] = nil
+			freshFor := 600.0
+			if tele, ok := cached["telemetry"].(map[string]any); ok {
+				freshFor = max(freshFor, num.FloatFrom(tele, "energy_max_gap_s"))
+			}
+			if ts, ok := cached["last_update_ts"].(float64); ok && ts > float64(time.Now().Unix())-freshFor {
+				out["connection_status"] = "connected"
+			}
+		}
+	}
+	cloud := map[string]any{}
+	if old, ok := out["cloud"].(map[string]any); ok {
+		for k, v := range old {
+			cloud[k] = v
+		}
+	}
+	cloud["selected_device_id"] = view
+	if device, ok := cached["device"].(map[string]any); ok && str(device, "device_id") != "" {
+		cloud["selected_device_id"] = device["device_id"]
+	}
 	out["cloud"] = cloud
-	view := r.URL.Query().Get("view_device_id")
-	if view == "" {
-		if c, e := r.Cookie("view_device_id"); e == nil {
-			view = c.Value
+	for _, k := range []string{"device", "telemetry", "last_update_ts", "battery_packs"} {
+		if v, ok := cached[k]; ok {
+			out[k] = v
 		}
 	}
-	if view == "" {
-		view = s.selectedSerial(r)
-	}
-	if view != "" {
-		// Resolve both cloud IDs and serials. Unknown views retain the active
-		// snapshot, matching Python's per-browser fallback contract.
-		var cached map[string]any
-		if v, e := s.Store.Get("devices", view); e == nil {
-			cached = v
-		}
-		if cached == nil {
-			if rows, e := s.Store.List("devices", "", 0, 1000); e == nil {
-				for _, row := range rows {
-					if d, ok := row["device"].(map[string]any); ok && (str(d, "device_id") == view || str(d, "device_sn") == view) {
-						cached = row
-						break
-					}
-				}
-			}
-		}
-		if cached != nil {
-			// The viewed cloud device has its own health, independent of the bridge.
-			if d, ok := cached["device"].(map[string]any); ok {
-				source := str(d, "source")
-				out["source"] = source
-				if source == "siseli" || source == "ecoflow" || strings.HasPrefix(str(d, "device_sn"), "siseli:") || strings.HasPrefix(str(d, "device_sn"), "ecoflow:") {
-					out["connection_status"] = "disconnected"
-					out["connection_error"] = nil
-					freshFor := 600.0
-					if tele, ok := cached["telemetry"].(map[string]any); ok {
-						freshFor = max(freshFor, forecast.Number(tele, "energy_max_gap_s"))
-					}
-					if ts, ok := cached["last_update_ts"].(float64); ok && ts > float64(time.Now().Unix())-freshFor {
-						out["connection_status"] = "connected"
-					}
-				}
-			}
-			cloud := map[string]any{}
-			if old, ok := out["cloud"].(map[string]any); ok {
-				for k, v := range old {
-					cloud[k] = v
-				}
-			}
-			cloud["selected_device_id"] = view
-			if device, ok := cached["device"].(map[string]any); ok && str(device, "device_id") != "" {
-				cloud["selected_device_id"] = device["device_id"]
-			}
-			out["cloud"] = cloud
-			for _, k := range []string{"device", "telemetry", "last_update_ts", "battery_packs"} {
-				if v, ok := cached[k]; ok {
-					out[k] = v
-				}
-			}
-		}
-	}
-	if values, _, err := s.settingValues(); err == nil {
-		out["low_battery_threshold"] = values["low_battery_threshold"]
-	}
-	if d, ok := out["device"].(map[string]any); ok {
-		out["device"] = s.deviceAlias(d)
-	}
-	s.siseliViewStatus(out)
-	s.mergeFleetStatus(out)
-	populateFleetOverview(out)
-	if d, ok := out["device"].(map[string]any); ok {
-		if sn := str(d, "device_sn"); sn != "" {
-			s.statusDetails(out, sn)
-		}
-	}
-	return out
 }
 func (s *Server) Poll(ctx context.Context, interval time.Duration) {
-	if s.Bridge == nil {
+	if s.Cloud == nil {
 		return
 	}
 	if interval <= 0 {
@@ -708,14 +647,12 @@ func (s *Server) Poll(ctx context.Context, interval time.Duration) {
 func (s *Server) pollOnce(ctx context.Context) {
 	var p map[string]any
 	defer func() { s.rescueTick(ctx, float64(time.Now().UnixNano())/1e9, p) }()
-	if s.Bridge == nil {
+	if s.Cloud == nil {
 		return
 	}
-	p, e := s.Bridge.Call(ctx, "poll", nil)
+	p, e := s.Cloud.Call(ctx, "poll", nil)
 	if e != nil {
-		s.mu.Lock()
-		s.snapshot = map[string]any{"connection_status": "disconnected", "connection_error": e.Error()}
-		s.mu.Unlock()
+		s.live.setSnapshot(map[string]any{"connection_status": "disconnected", "connection_error": e.Error()})
 		s.publishRealtime(fleetTopic, map[string]any{"kind": "status"})
 		return
 	}
@@ -728,9 +665,7 @@ func (s *Server) acceptSnapshot(ctx context.Context, p map[string]any) {
 			snap[k] = v
 		}
 	}
-	s.mu.Lock()
-	s.snapshot = snap
-	s.mu.Unlock()
+	s.live.setSnapshot(snap)
 	fleet, _ := p["cloud"].(map[string]any)
 	entries, _ := fleet["devices_telemetry"].(map[string]any)
 	if len(entries) > 0 {

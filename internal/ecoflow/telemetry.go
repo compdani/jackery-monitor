@@ -8,6 +8,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	numutil "github.com/compdani/jackery-monitor/internal/num"
 )
 
 // SolarInput is one PV string row (Python solar_inputs entry).
@@ -113,40 +115,8 @@ func ResolveClientID(userID, preferred string) (string, error) {
 	return "ANDROID_" + strings.ToUpper(hex.EncodeToString(b)) + "_" + uid, nil
 }
 
-// num mirrors _num: bool and nil are not numbers; numeric strings parse.
-func num(v any) (float64, bool) {
-	switch x := v.(type) {
-	case nil:
-		return 0, false
-	case bool:
-		return 0, false
-	case float64:
-		return x, true
-	case float32:
-		return float64(x), true
-	case int:
-		return float64(x), true
-	case int32:
-		return float64(x), true
-	case int64:
-		return float64(x), true
-	case uint32:
-		return float64(x), true
-	case json.Number:
-		f, err := x.Float64()
-		return f, err == nil
-	case string:
-		f, err := strconv.ParseFloat(strings.TrimSpace(x), 64)
-		if err != nil {
-			return 0, false
-		}
-		return f, true
-	}
-	return 0, false
-}
-
 func numPtr(v any) *float64 {
-	if f, ok := num(v); ok {
+	if f, ok := numutil.Parse(v); ok {
 		return &f
 	}
 	return nil
@@ -174,7 +144,7 @@ func toInt(v any) (int, bool) {
 		i, err := strconv.Atoi(strings.TrimSpace(x))
 		return i, err == nil
 	}
-	f, ok := num(v)
+	f, ok := numutil.Parse(v)
 	if !ok {
 		return 0, false
 	}
@@ -212,7 +182,7 @@ func SolarInputsFromParams(p Params, labelPrefix string) []SolarInput {
 	}
 	out := []SolarInput{}
 	for _, pr := range pairs {
-		w, ok := num(first(p, pr.keys[0], pr.keys[1]))
+		w, ok := numutil.Parse(first(p, pr.keys[0], pr.keys[1]))
 		if !ok {
 			continue
 		}
@@ -259,7 +229,7 @@ func ParamsToTelemetry(p Params, o TelemetryOpts) Telemetry {
 		solar += in.Watts
 	}
 	if len(solarInputs) == 0 {
-		if solo, ok := num(first(p, "pow_get_pv", "powGetPv", "solar_input_w")); ok {
+		if solo, ok := numutil.Parse(first(p, "pow_get_pv", "powGetPv", "solar_input_w")); ok {
 			solar = solo
 			solarInputs = []SolarInput{{ID: "pow_get_pv", Label: prefix + " PV1", Source: "ecoflow", Watts: float64(pyRound(solo))}}
 		}
@@ -273,7 +243,7 @@ func ParamsToTelemetry(p Params, o TelemetryOpts) Telemetry {
 		}
 	}
 
-	acIn, _ := num(first(p, "pow_get_ac_in", "powGetAcIn"))
+	acIn, _ := numutil.Parse(first(p, "pow_get_ac_in", "powGetAcIn"))
 	acOutPtr := numPtr(first(p, "pow_get_ac_out", "powGetAcOut"))
 	if acOutPtr != nil {
 		v := math.Abs(*acOutPtr)

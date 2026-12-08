@@ -1,0 +1,51 @@
+/* ============== Switches ============== */
+/* Flex (not grid) so that hidden buttons (e.g. AC-charge plug when
+   not configured) collapse cleanly and the remaining buttons share
+   the full width evenly. Compact padding keeps 5 buttons on one row
+   without wrapping on typical viewports. */
+.switches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.switch {
+  flex: 1 1 0;
+  min-width: 90px;
+  display: flex; flex-direction: column; align-items: flex-start;
+  gap: 2px;
+  padding: 10px 12px;
+  background: var(--bg-elev-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  text-align: left;
+  transition: border-color .15s, background .15s;
+  font-family: inherit;
+  cursor: pointer;
+}
+.switch:hover {
+  border-color: var(--border);
+  background: color-mix(in srgb, var(--foreground) 4%, var(--bg-elev-2));
+}
+.dark .switch:hover { border-color: #2f3744; }
+.switch:disabled { cursor: wait; opacity: .7; }
+.switch.pending { border-color: var(--pow-green); }
+/* Smart-charge active = the periodic loop will revert manual toggles
+   on the next 5-min tick. Yellow border + the title attribute on the
+   button explains why. */
+.switch.warn { border-color: #fbbc04; }
+.switch.warn:hover { border-color: #fbbc04; }
+/* Inverter recovery watchdog. Namespaced .wd-* so they don't collide
+   with .switch.warn (used by smart-charge "active mode" tooltip).
+     .wd-warn: yellow border while retries are in flight (1-5 attempts)
+     .wd-err:  red border + pulse after 5 attempts exhausted; click
+               dismisses and a fresh AC=OFF observation restarts retries */
+.switch.wd-warn { border-color: #fbbc04; }
+.switch.wd-warn:hover { border-color: #fbbc04; }
+.switch.wd-err { border-color: #ef4444; background: rgba(239,68,68,.08); animation: switch-err-pulse 2s ease-in-out infinite; }
+.switch.wd-err:hover { border-color: #ef4444; }
+.switch.wd-err .sw-state { color: #ef4444; }
+@keyframes switch-err-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(239,68,68,0); }
+  50%      { box-shadow: 0 0 0 4px rgba(239,68,68,.18); }
+}

@@ -11,7 +11,7 @@ import (
 func TestSolarDryRunExecutionTripAndRestart(t *testing.T) {
 	s, _ := testServer(t)
 	f := &smartPlugFake{on: true}
-	s.SmartPlug = f
+	s.charge.Plug = f
 	if e := s.Store.Put("settings", "solar_charge", "", map[string]any{"by_device": map[string]any{"sn": map[string]any{"mode": "active", "kasa_device_host": "fake"}}}); e != nil {
 		t.Fatal(e)
 	}
@@ -28,7 +28,7 @@ func TestSolarDryRunExecutionTripAndRestart(t *testing.T) {
 	if e != nil || p.Action != "off" || len(f.hosts) != 1 {
 		t.Fatal(p, e, f)
 	}
-	restarted := &Server{Store: s.Store, SmartPlug: f}
+	restarted := &Server{Store: s.Store, charge: chargeRuntime{Plug: f}}
 	st, e := restarted.solarState("sn")
 	if e != nil || st.On || st.Pending {
 		t.Fatal(st, e)
@@ -46,7 +46,7 @@ func TestSolarDryRunExecutionTripAndRestart(t *testing.T) {
 		t.Fatal(st, e)
 	}
 	c, _ := s.solarConfig("sn")
-	if !s.solarOwnsHost("fake") || automation.NormalizeSolar(c)["mode"] != "active" {
+	if !s.solarOwnsHost("fake") || automation.NormalizeSolar(c.Map())["mode"] != "active" {
 		t.Fatal(c)
 	}
 }
@@ -90,9 +90,9 @@ func (f *solarFailPlug) SetPower(context.Context, string, bool) error {
 func TestSolarFailedIntentAndNoLoadCooldown(t *testing.T) {
 	s, _ := testServer(t)
 	ctx := context.Background()
-	cfg := automation.NormalizeSolar(map[string]any{"mode": "active", "kasa_device_host": "fake"})
+	cfg := automation.NormalizeSolarSettings(map[string]any{"mode": "active", "kasa_device_host": "fake"})
 	f := &solarFailPlug{}
-	s.SmartPlug = f
+	s.charge.Plug = f
 	st := automation.SolarState{}
 	if e := s.solarCommand(ctx, "sn", cfg, &st, true, 1700000000, 80); e == nil {
 		t.Fatal("expected failure")
@@ -103,14 +103,14 @@ func TestSolarFailedIntentAndNoLoadCooldown(t *testing.T) {
 	}
 	// A fresh relay read reconciles an uncertain command; no-load OFF wins over min hold.
 	plug := &smartPlugFake{on: true}
-	s.SmartPlug = plug
+	s.charge.Plug = plug
 	now := int64(1700000100)
 	baseline := 80.0
 	st = automation.SolarState{On: true, Toggle: float64(now - 1), Baseline: &baseline, Verify: float64(now - 1)}
 	if e = s.saveSolar("sn", st); e != nil {
 		t.Fatal(e)
 	}
-	if e = s.Store.Put("settings", "solar_charge", "", cfg); e != nil {
+	if e = s.Store.Put("settings", "solar_charge", "", cfg.Map()); e != nil {
 		t.Fatal(e)
 	}
 	packet := map[string]any{"device": map[string]any{"device_sn": "sn"}, "last_update_ts": float64(now), "telemetry": map[string]any{"battery_percent": 90.0, "output_power_w": 100.0, "solar_input_w": 500.0}}

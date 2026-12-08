@@ -18,8 +18,8 @@ func TestWatchdogLivePersistenceAndUserSuppression(t *testing.T) {
 	if err := s.saveWatchdog("SN", state); err != nil {
 		t.Fatal(err)
 	}
-	// No bridge: exercise live detection without hardware or a recovery goroutine.
-	s.Bridge = nil
+	// No cloud client: exercise live detection without hardware or a recovery goroutine.
+	s.Cloud = nil
 	s.watchdogTick(context.Background(), "SN", map[string]any{"ac_on": true, "output_power_w": 10.0}, 13.0, 2)
 	got, err := s.watchdogState("SN")
 	if err != nil {
@@ -46,9 +46,9 @@ func TestWatchdogLivePersistenceAndUserSuppression(t *testing.T) {
 	}
 }
 
-type watchdogBridge struct{ calls chan bool }
+type watchdogCloud struct{ calls chan bool }
 
-func (b watchdogBridge) Call(ctx context.Context, method string, p map[string]any) (map[string]any, error) {
+func (b watchdogCloud) Call(ctx context.Context, method string, p map[string]any) (map[string]any, error) {
 	select {
 	case b.calls <- p["on"].(bool):
 	case <-ctx.Done():
@@ -59,7 +59,7 @@ func (b watchdogBridge) Call(ctx context.Context, method string, p map[string]an
 func TestWatchdogCycleCancelledByUserOff(t *testing.T) {
 	s, _ := testServer(t)
 	calls := make(chan bool, 4)
-	s.Bridge = watchdogBridge{calls}
+	s.Cloud = watchdogCloud{calls}
 	if err := s.Store.Put("settings", "settings", "", map[string]any{"inverter_trip_recovery_min_w": 100}); err != nil {
 		t.Fatal(err)
 	}
@@ -166,12 +166,12 @@ func TestWatchdogPendingIntentsSurviveDismiss(t *testing.T) {
 	}
 }
 
-type queuedWatchdogBridge struct {
+type queuedWatchdogCloud struct {
 	queued    chan struct{}
 	cancelled chan struct{}
 }
 
-func (b queuedWatchdogBridge) Call(ctx context.Context, method string, p map[string]any) (map[string]any, error) {
+func (b queuedWatchdogCloud) Call(ctx context.Context, method string, p map[string]any) (map[string]any, error) {
 	if p["on"] == true {
 		close(b.queued)
 		<-ctx.Done()
@@ -182,8 +182,8 @@ func (b queuedWatchdogBridge) Call(ctx context.Context, method string, p map[str
 }
 func TestWatchdogUserOffCancelsQueuedRecoveryON(t *testing.T) {
 	s, _ := testServer(t)
-	b := queuedWatchdogBridge{make(chan struct{}), make(chan struct{})}
-	s.Bridge = b
+	b := queuedWatchdogCloud{make(chan struct{}), make(chan struct{})}
+	s.Cloud = b
 	if err := s.Store.Put("settings", "settings", "", map[string]any{"inverter_trip_recovery_min_w": 100}); err != nil {
 		t.Fatal(err)
 	}

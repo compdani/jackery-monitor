@@ -20,6 +20,8 @@ type rescueDevice struct {
 	Host          string  `json:"kasa_host"`
 }
 type rescueRuntime struct {
+	// Switch replaces the Kasa rescue actuator in tests.
+	Switch           automation.Switch
 	mu               sync.Mutex
 	loaded           bool
 	states           map[string]*rescueDevice
@@ -176,7 +178,7 @@ func (s *Server) rescueTick(ctx context.Context, now float64, p map[string]any) 
 			st.LastError = &message
 			continue
 		}
-		actuator := s.RescueSwitch
+		actuator := s.rescue.Switch
 		if actuator == nil {
 			s.initControllers()
 			actuator = s.controllers.engine.Switch

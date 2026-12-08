@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/compdani/jackery-monitor/internal/routing"
+	"github.com/compdani/jackery-monitor/internal/tesla/teslasvc"
 )
 
 // lineProvider: travel time is 100 s per 0.001° of latitude difference.
@@ -151,13 +152,13 @@ func TestTeslaNavigateRequestIDIsIdempotent(t *testing.T) {
 	body := `{"request_id":"req-0001-abc","stops":[{"lat":30.1,"lng":-97.1}]}`
 	fake.commands = nil
 	w := request(h, "POST", "/api/tesla/navigate", body, token)
-	var first teslaJob
+	var first teslasvc.Job
 	_ = json.Unmarshal(w.Body.Bytes(), &first)
 	if w.Code != 200 || first.RequestID != "req-0001-abc" || len(fake.commands) != 1 {
 		t.Fatalf("first %d %s", w.Code, w.Body)
 	}
 	w = request(h, "POST", "/api/tesla/navigate", body, token)
-	var again teslaJob
+	var again teslasvc.Job
 	_ = json.Unmarshal(w.Body.Bytes(), &again)
 	if again.ID != first.ID || len(fake.commands) != 1 {
 		t.Fatalf("repeat request sent again: %s %v", w.Body, fake.commands)
@@ -254,9 +255,7 @@ func TestTeslaNavigateSupersedeGuard(t *testing.T) {
 	request(h, "POST", "/api/tesla/config", `{"client_id":"cid","vin":"5YJ3E1EA7KF000000","domain":"j.cdani.net","nav_transport":"rest","google_api_key":"gk"}`, token)
 	fake.commands = nil
 
-	s.tesla.mu.Lock()
-	s.tesla.byRequest = map[string]*teslaJob{"req-running-1": {ID: "r", RequestID: "req-running-1", Status: "running"}}
-	s.tesla.mu.Unlock()
+	s.teslaSvc().Track(&teslasvc.Job{ID: "r", RequestID: "req-running-1", Status: "running"})
 	w := request(h, "POST", "/api/tesla/navigate", `{"request_id":"req-next-0001","supersedes_request_id":"req-running-1","stops":[{"lat":30.1,"lng":-97.1}]}`, token)
 	if w.Code != 409 || len(fake.commands) != 0 {
 		t.Fatalf("sent over a running batch: %d %s", w.Code, w.Body)

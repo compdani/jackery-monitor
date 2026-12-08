@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"github.com/compdani/jackery-monitor/internal/num"
 	"math"
 	"net/http"
 	"sort"
@@ -10,8 +11,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/compdani/jackery-monitor/internal/forecast"
 )
 
 type f7Runtime struct {
@@ -24,7 +23,7 @@ type f7Runtime struct {
 func f7Config(raw map[string]any) map[string]any {
 	out := map[string]any{"enabled": raw["enabled"] == true, "error_code": 8, "cooldown_min": 30, "pulse_s": 5, "day_start": nil, "day_end": nil, "last_cycle_ts": float64(0), "events": []any{}}
 	for k, max := range map[string]int{"error_code": 999, "cooldown_min": 1440, "pulse_s": 60} {
-		n := int(forecast.Number(raw, k))
+		n := int(num.FloatFrom(raw, k))
 		if n >= 1 && n <= max {
 			out[k] = n
 		}
@@ -46,7 +45,7 @@ func f7Config(raw map[string]any) map[string]any {
 	if a != "" && b != "" {
 		out["day_start"], out["day_end"] = a, b
 	}
-	if n := forecast.Number(raw, "last_cycle_ts"); !math.IsNaN(n) && !math.IsInf(n, 0) {
+	if n := num.FloatFrom(raw, "last_cycle_ts"); !math.IsNaN(n) && !math.IsInf(n, 0) {
 		out["last_cycle_ts"] = n
 	}
 	if events, ok := raw["events"].([]any); ok {
@@ -63,11 +62,10 @@ func f7Config(raw map[string]any) map[string]any {
 func (s *Server) f7Config(sn string) (map[string]any, error) {
 	raw, err := s.Store.Get("settings", "f7_ac_reset:"+sn)
 	if isMissing(err) {
-		imported, e := s.Store.Get("settings", "f7_ac_reset")
-		if e != nil && !isMissing(e) {
+		by, _, _, e := deviceSettings(s.Store, "f7_ac_reset")
+		if e != nil {
 			return nil, e
 		}
-		by, _ := imported["by_device"].(map[string]any)
 		raw, _ = by[sn].(map[string]any)
 		err = nil
 	}
@@ -88,7 +86,7 @@ func (s *Server) f7Daylight(cfg map[string]any, now float64) bool {
 	if start, ok := cfg["day_start"].(string); ok {
 		end := cfg["day_end"].(string)
 		loc, _ := s.Store.Secret(s.Key, "location")
-		minute := int64(now+forecast.Number(loc, "utc_offset_seconds")) % 86400 / 60
+		minute := int64(now+num.FloatFrom(loc, "utc_offset_seconds")) % 86400 / 60
 		hhmm := func(s string) int64 { h, _ := strconv.Atoi(s[:2]); m, _ := strconv.Atoi(s[3:]); return int64(h*60 + m) }
 		a, b := hhmm(start), hhmm(end)
 		if a <= b {
@@ -104,10 +102,10 @@ func (s *Server) f7Daylight(cfg map[string]any, now float64) bool {
 	distance := math.Inf(1)
 	ghi := 0.0
 	for _, row := range rows {
-		d := math.Abs(forecast.Number(row, "ts") - hour)
+		d := math.Abs(num.FloatFrom(row, "ts") - hour)
 		if d < distance {
 			distance = d
-			ghi = forecast.Number(row, "ghi_w_m2")
+			ghi = num.FloatFrom(row, "ghi_w_m2")
 		}
 	}
 	return distance <= 3600 && ghi > 0
@@ -119,14 +117,14 @@ func f7Evaluate(cfg, tele map[string]any, now float64, day bool) string {
 	if tele["ac_on"] == true {
 		return "skip_ac_on"
 	}
-	if int(forecast.Number(tele, "error_code")) != int(forecast.Number(cfg, "error_code")) {
+	if int(num.FloatFrom(tele, "error_code")) != int(num.FloatFrom(cfg, "error_code")) {
 		return "idle"
 	}
 	if !day {
 		return "skip_night"
 	}
-	last := forecast.Number(cfg, "last_cycle_ts")
-	if last != 0 && now-last < forecast.Number(cfg, "cooldown_min")*60 {
+	last := num.FloatFrom(cfg, "last_cycle_ts")
+	if last != 0 && now-last < num.FloatFrom(cfg, "cooldown_min")*60 {
 		return "skip_cooldown"
 	}
 	return "cycle"
@@ -144,7 +142,7 @@ func (s *Server) f7Event(sn, level, message string, code, pulse any) error {
 func (s *Server) f7Tick(ctx context.Context, sn string, tele map[string]any) {
 	s.f7.mu.Lock()
 	defer s.f7.mu.Unlock()
-	if sn == "" || s.Bridge == nil || s.f7.running[sn] {
+	if sn == "" || s.Cloud == nil || s.f7.running[sn] {
 		return
 	}
 	cfg, err := s.f7Config(sn)
@@ -184,12 +182,12 @@ func (s *Server) f7Tick(ctx context.Context, sn string, tele map[string]any) {
 		command := func(c context.Context, on bool) error {
 			bounded, cancel := context.WithTimeout(c, 10*time.Second)
 			defer cancel()
-			_, err := s.Bridge.Call(bounded, "set_output", map[string]any{"device_sn": sn, "port": "ac", "on": on})
+			_, err := s.Cloud.Call(bounded, "set_output", map[string]any{"device_sn": sn, "port": "ac", "on": on})
 			return err
 		}
 		err := command(ctx, true)
 		if err == nil {
-			duration := time.Duration(forecast.Number(cfg, "pulse_s")) * time.Second
+			duration := time.Duration(num.FloatFrom(cfg, "pulse_s")) * time.Second
 			if s.f7.wait != nil {
 				err = s.f7.wait(ctx, duration)
 			} else {
@@ -233,10 +231,7 @@ func (s *Server) f7Routes(w http.ResponseWriter, r *http.Request, b map[string]a
 		sn = str(b, "device_sn")
 	}
 	if sn == "" {
-		s.mu.RLock()
-		d, _ := s.snapshot["device"].(map[string]any)
-		sn = str(d, "device_sn")
-		s.mu.RUnlock()
+		sn = s.live.activeSerial()
 	}
 	s.f7.mu.Lock()
 	defer s.f7.mu.Unlock()
@@ -278,11 +273,10 @@ func (s *Server) f7Events(since float64) ([]map[string]any, error) {
 	out := []map[string]any{}
 	// Dedicated records supersede imported records for each device.
 	configs := map[string]map[string]any{}
-	imported, e := s.Store.Get("settings", "f7_ac_reset")
-	if e != nil && !isMissing(e) {
+	by, _, _, e := deviceSettings(s.Store, "f7_ac_reset")
+	if e != nil {
 		return nil, e
 	}
-	by, _ := imported["by_device"].(map[string]any)
 	for sn, v := range by {
 		if cfg, ok := v.(map[string]any); ok {
 			configs[sn] = cfg
@@ -296,11 +290,11 @@ func (s *Server) f7Events(since float64) ([]map[string]any, error) {
 	for _, cfg := range configs {
 		for _, v := range f7Config(cfg)["events"].([]any) {
 			e := v.(map[string]any)
-			if forecast.Number(e, "ts") > since {
+			if num.FloatFrom(e, "ts") > since {
 				out = append(out, e)
 			}
 		}
 	}
-	sort.SliceStable(out, func(i, j int) bool { return forecast.Number(out[i], "ts") < forecast.Number(out[j], "ts") })
+	sort.SliceStable(out, func(i, j int) bool { return num.FloatFrom(out[i], "ts") < num.FloatFrom(out[j], "ts") })
 	return out, nil
 }

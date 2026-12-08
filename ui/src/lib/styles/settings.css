@@ -1,0 +1,48 @@
+/* ============== Settings tab ============== */
+.settings-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.settings-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 12px;
+  padding: 12px 14px;
+  background: var(--bg-elev-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  align-items: center;
+}
+.settings-label { display: flex; flex-direction: column; gap: 2px; }
+.settings-label-text { font-weight: 500; color: var(--text); font-size: 14px; }
+.settings-hint { font-size: 12px; color: var(--text-dim); }
+.settings-control { display: flex; align-items: center; gap: 8px; }
+.settings-control input[type="number"],
+.settings-control input[type="time"] {
+  width: 110px; padding: 8px 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 14px;
+  text-align: right;
+}
+.settings-control input[type="time"] {
+  width: auto;
+  min-width: 8.5em;
+}
+.dark .settings-control input[type="time"] {
+  color-scheme: dark;
+}
+.settings-control input[type="number"]:focus { outline: 1px solid var(--pow-green); }
+.settings-control input[type="number"]:disabled {
+  opacity: 0.5; cursor: not-allowed;
+  background: var(--bg-elev-2);
+}
+.settings-row.gated { opacity: 0.55; }
+.settings-row.gated .settings-label-text::after {
+  content: " — needs Anthropic key";
+  font-weight: 400; font-size: 12px; color: var(--text-dim);
+}

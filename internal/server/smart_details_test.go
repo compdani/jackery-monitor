@@ -21,7 +21,7 @@ func TestSmartNarrationOptionalAndProviderAware(t *testing.T) {
 			t.Setenv("OPENAI_API_KEY", "")
 			s.Store.Put("settings", "ai_provider", "", map[string]any{"provider": provider})
 			calls := 0
-			s.AIHTTP = &http.Client{Transport: narrationTransport(func(r *http.Request) (*http.Response, error) {
+			s.ai.HTTP = &http.Client{Transport: narrationTransport(func(r *http.Request) (*http.Response, error) {
 				calls++
 				var body map[string]any
 				json.NewDecoder(r.Body).Decode(&body)
@@ -53,7 +53,7 @@ func TestSmartNarrationOptionalAndProviderAware(t *testing.T) {
 			if got := s.smartNarration(context.Background(), cfg, p); got != "Charging now." || calls != 1 {
 				t.Fatal(got, calls)
 			}
-			s.AIHTTP.Transport = narrationTransport(func(*http.Request) (*http.Response, error) {
+			s.ai.HTTP.Transport = narrationTransport(func(*http.Request) (*http.Response, error) {
 				return &http.Response{StatusCode: 500, Body: io.NopCloser(strings.NewReader("error"))}, nil
 			})
 			if got := s.smartNarration(context.Background(), cfg, p); got != "" {

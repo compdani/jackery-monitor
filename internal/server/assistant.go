@@ -14,7 +14,16 @@ import (
 type textProvider interface {
 	Complete(context.Context, []assistant.Message) (string, error)
 }
-type assistantRuntime struct{ mu sync.Mutex }
+
+// aiRuntime owns the Anthropic/OpenAI transport shared by the assistant
+// chat and the advisor, plus their runtime state.
+type aiRuntime struct {
+	// HTTP and AnthropicBaseURL redirect model calls to fixtures in tests.
+	HTTP             *http.Client
+	AnthropicBaseURL string
+	chatMu           sync.Mutex
+	advisor          advisorRuntime
+}
 
 func (s *Server) aiRoutes(w http.ResponseWriter, r *http.Request, b map[string]any) bool {
 	p := r.URL.Path

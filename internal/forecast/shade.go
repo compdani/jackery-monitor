@@ -1,6 +1,7 @@
 package forecast
 
 import (
+	"github.com/compdani/jackery-monitor/internal/num"
 	"math"
 	"sort"
 	"strconv"
@@ -16,7 +17,7 @@ const (
 
 func hasShadeCoverage(r Row) bool {
 	// Callers with preaggregated hourly data may omit minute coverage.
-	return r["solar_coverage_s"] == nil || Number(r, "solar_coverage_s") >= minShadeCoverageS
+	return r["solar_coverage_s"] == nil || num.FloatFrom(r, "solar_coverage_s") >= minShadeCoverageS
 }
 
 type ShadeOptions struct {
@@ -88,11 +89,11 @@ func weightedQuantile(vals, weights []float64, q float64) float64 {
 }
 
 func weatherBeamComponents(w Row, lat, lon float64, plane *Plane, tsBegin int64) (irrad, beamFrac float64, hasDirect bool) {
-	ghi := Number(w, "ghi_w_m2")
-	cloud := Number(w, "cloud_cover_pct")
+	ghi := num.FloatFrom(w, "ghi_w_m2")
+	cloud := num.FloatFrom(w, "cloud_cover_pct")
 	hasDirect = w["direct_w_m2"] != nil || w["diffuse_w_m2"] != nil
-	direct := Number(w, "direct_w_m2")
-	diffuse := Number(w, "diffuse_w_m2")
+	direct := num.FloatFrom(w, "direct_w_m2")
+	diffuse := num.FloatFrom(w, "diffuse_w_m2")
 	if ValidLocation(lat, lon) && plane != nil {
 		pd, pf := POAComponents(ghi, direct, diffuse, lat, lon, tsBegin+1800, float64(plane.Declination), float64(plane.Azimuth))
 		irrad = pd + pf
@@ -185,7 +186,7 @@ func FitShadeModel(history, weather []Row, opts ShadeOptions) ShadeModel {
 	ac := map[int64]bool{}
 	refNow := opts.Now
 	for _, r := range history {
-		ts := int64(Number(r, "ts"))
+		ts := int64(num.FloatFrom(r, "ts"))
 		if ts <= 0 || !hasShadeCoverage(r) {
 			continue
 		}
@@ -197,7 +198,7 @@ func FitShadeModel(history, weather []Row, opts ShadeOptions) ShadeModel {
 		if h+3600 > refNow && opts.Now == 0 {
 			refNow = h + 3600
 		}
-		if s := Number(r, "solar_w"); s > solar[h] {
+		if s := num.FloatFrom(r, "solar_w"); s > solar[h] {
 			solar[h] = s
 		}
 		if v := RowSOC(r); v != nil {
@@ -206,14 +207,14 @@ func FitShadeModel(history, weather []Row, opts ShadeOptions) ShadeModel {
 				hasSOC[h] = true
 			}
 		}
-		if Number(r, "ac_input_w") > 50 {
+		if num.FloatFrom(r, "ac_input_w") > 50 {
 			ac[h] = true
 		}
 	}
 
 	wxByBegin := map[int64]Row{}
 	for _, w := range weather {
-		tsEnd := int64(Number(w, "ts"))
+		tsEnd := int64(num.FloatFrom(w, "ts"))
 		if tsEnd <= 0 {
 			continue
 		}
@@ -293,7 +294,7 @@ func FitShadeModel(history, weather []Row, opts ShadeOptions) ShadeModel {
 			}
 		}
 		if opts.SolarCoeff > 0 {
-			ghi := Number(wxByBegin[o.tsBegin], "ghi_w_m2")
+			ghi := num.FloatFrom(wxByBegin[o.tsBegin], "ghi_w_m2")
 			if ghi > 50 {
 				ratio := clamp(o.sol/(opts.SolarCoeff*ghi), 0, 3.0)
 				if !isCurtailed(o.tsBegin, ratio) {

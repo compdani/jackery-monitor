@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/compdani/jackery-monitor/internal/automation"
+	"github.com/compdani/jackery-monitor/internal/num"
 	"math"
 	"reflect"
 	"testing"
@@ -103,7 +104,7 @@ func TestCatalogCapacitiesAndDiagnosticSources(t *testing.T) {
 		weather = append(weather, Row{"ts": float64(now + int64(i)*3600), "ghi_w_m2": 0.0, "cloud_cover_pct": 100.0})
 	}
 	res := Build(history, weather, 50, 30000, BuildOptions{Now: now, Horizon: 24})
-	if res["ready"] != true || Number(res, "output_w_p95") <= 0 || res["inverter_overhead_source"] != "fit" || res["charge_efficiency_source"] != "default" {
+	if res["ready"] != true || num.FloatFrom(res, "output_w_p95") <= 0 || res["inverter_overhead_source"] != "fit" || res["charge_efficiency_source"] != "default" {
 		t.Fatal(res["ready"], res["output_w_p95"], res["inverter_overhead_source"], res["charge_efficiency_source"])
 	}
 }

@@ -114,20 +114,26 @@ func (s *Server) statusDetails(out map[string]any, sn string) {
 
 // Resolve selection without constructing history, overlays or stats.
 func (s *Server) selectedSerial(r *http.Request) string {
+	rows, err := s.deviceRows()
+	if err != nil {
+		rows = nil
+	}
+	return s.selectedSerialFrom(r, rows)
+}
+
+// selectedSerialFrom is selectedSerial over already-loaded device rows (nil
+// when they could not be read).
+func (s *Server) selectedSerialFrom(r *http.Request, rows []map[string]any) string {
 	id := r.URL.Query().Get("view_device_id")
 	if id == "" {
 		if c, err := r.Cookie("view_device_id"); err == nil {
 			id = c.Value
 		}
 	}
-	s.mu.RLock()
-	d, _ := s.snapshot["device"].(map[string]any)
-	cloud, _ := s.snapshot["cloud"].(map[string]any)
-	active := str(d, "device_sn")
+	active, selected := s.live.activeSelection()
 	if id == "" {
-		id = str(cloud, "selected_device_id")
+		id = selected
 	}
-	s.mu.RUnlock()
 	if id == "" && active != "" {
 		return active
 	}
@@ -137,8 +143,7 @@ func (s *Server) selectedSerial(r *http.Request) string {
 			return str(d, "device_sn")
 		}
 	}
-	rows, err := s.Store.List("devices", "", 0, 1000)
-	if err != nil {
+	if rows == nil {
 		return active
 	}
 	serials := []string{}

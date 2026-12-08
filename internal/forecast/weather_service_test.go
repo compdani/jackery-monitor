@@ -3,6 +3,7 @@ package forecast
 import (
 	"context"
 	"errors"
+	"github.com/compdani/jackery-monitor/internal/num"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -43,14 +44,14 @@ func TestWeatherPersistedFallbacks(t *testing.T) {
 		t.Fatal(out, err)
 	}
 	for _, r := range out.Hourly {
-		if Number(r, "ts") <= float64(now) {
+		if num.FloatFrom(r, "ts") <= float64(now) {
 			continue
 		}
-		h := int64(Number(r, "ts")) % 86400 / 3600
-		if h >= 10 && h <= 14 && Number(r, "ghi_w_m2") != 800 {
+		h := int64(num.FloatFrom(r, "ts")) % 86400 / 3600
+		if h >= 10 && h <= 14 && num.FloatFrom(r, "ghi_w_m2") != 800 {
 			t.Fatal(r)
 		}
-		if h < 4 && Number(r, "ghi_w_m2") != 0 {
+		if h < 4 && num.FloatFrom(r, "ghi_w_m2") != 0 {
 			t.Fatal(r)
 		}
 	}

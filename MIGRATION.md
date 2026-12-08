@@ -1,7 +1,14 @@
 # Go + PocketBase migration status
 
-This is a **partial implementation**, not a completed replacement for the
-Python backend. Python source remains intact.
+> **Migration complete.** The Python backend and the optional
+> `BACKEND=bridge` / `BRIDGE_URL` rollback mode have been removed. The Go
+> server now talks to the Jackery cloud natively (`bridge.Native`); there is
+> no Python runtime, bridge process, or legacy Docker target. The notes below
+> are the historical migration log and describe the state at each step —
+> statements that Python "remains intact" or that bridge mode is available no
+> longer apply. Legacy Python-era data formats are still read by
+> `jackery import-config` and the first-login password upgrade.
+
 The device libraries remain separate from the core through adapters in
 `internal/devices`. This continuation does not modify their implementation.
 
@@ -219,7 +226,7 @@ reference and no commit was created. Remaining items above still block cutover.
 
 Implemented in this continuation:
 
-- `internal/bridge/cloud.go`: native Jackery AES-ECB/RSA-PKCS1v15 login,
+- `internal/jackery/cloud.go` (formerly `internal/bridge`): native Jackery AES-ECB/RSA-PKCS1v15 login,
   Android MD5 UUID identity, token header, nested login fields, device list,
   properties/pack reads, metadata preservation, cloud telemetry mapping,
   MQTT AES-CBC credential derivation and QoS-1 output commands. HTTP is bounded

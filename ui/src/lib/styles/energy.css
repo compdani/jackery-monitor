@@ -1,0 +1,363 @@
+/* ============== Energy: Records + Daily breakdown ============== */
+.energy-records-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 16px;
+}
+.energy-record .kpi-value { font-size: 22px; }
+.energy-record .rec-label {
+  text-transform: uppercase;
+  letter-spacing: .05em;
+  font-size: 10px;
+  color: var(--text-mute);
+  margin-bottom: 4px;
+}
+
+/* Header controls: range picker + search + export on one wrapping row. */
+.energy-history-controls,
+.daily-controls {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+}
+.daily-search {
+  padding: 6px 10px;
+  width: 170px;
+  background: var(--bg-elev-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  font-size: 12px;
+  font-family: inherit;
+  outline: none;
+  transition: border-color .15s, background .15s;
+}
+.daily-search:focus { border-color: var(--pow-green); }
+.daily-search::placeholder { color: var(--text-mute); }
+
+/* Same look as .range-btn, but a separate class so the energy-history
+   chart's global .range-btn click handler can't grab these buttons. */
+.drange-btn,
+.ebucket-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-dim);
+  padding: 5px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 6px;
+  transition: background .15s, color .15s;
+}
+.drange-btn:hover,
+.ebucket-btn:hover { color: var(--text); }
+.drange-btn.on,
+.ebucket-btn.on { background: var(--pow-green); color: #032012; }
+
+.lmode-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-dim);
+  padding: 5px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.lmode-btn:hover { color: var(--text); }
+.lmode-btn.on { background: var(--pow-green); color: #032012; }
+
+.load-calendar { margin-top: 4px; }
+.load-cal-nav {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.load-cal-strip {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+.load-cal-day {
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  padding: 8px 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev-2);
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+}
+.load-cal-day:hover { border-color: var(--text-mute); }
+.load-cal-day.on {
+  border-color: var(--pow-green);
+  background: color-mix(in srgb, var(--pow-green) 12%, var(--card));
+}
+.load-cal-day .lcd-dow { font-size: 10px; color: var(--text-mute); text-transform: uppercase; }
+.load-cal-day .lcd-num { font-size: 15px; font-weight: 600; }
+.load-cal-draft {
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev-2);
+}
+.load-cal-draft-fields {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+}
+.load-weekday-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.load-wd-chip {
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text-dim);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.load-wd-chip.on {
+  background: var(--pow-green);
+  border-color: var(--pow-green);
+  color: #032012;
+}
+
+/* Mobile: the table scrolls inside its wrapper, never the page.
+   Vertical cap + sticky header keep a year of rows navigable. */
+.table-scroll {
+  overflow: auto;
+  max-height: 480px;
+  border-radius: var(--radius-sm);
+}
+.table-scroll .data-table th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-elev);
+  z-index: 1;
+}
+.daily-table th, .daily-table td { white-space: nowrap; }
+.daily-table th.num, .daily-table td.num { text-align: right; }
+.daily-table th.sortable { cursor: pointer; user-select: none; }
+.daily-table th.sortable:hover { color: var(--text); }
+.daily-table th.sortable::after { content: ""; display: inline-block; width: 12px; }
+.daily-table th.sortable.sort-asc::after  { content: " ▲"; color: var(--pow-green); width: auto; }
+.daily-table th.sortable.sort-desc::after { content: " ▼"; color: var(--pow-green); width: auto; }
+
+/* Record rows: subtle colored left edge (inset shadow = no layout shift).
+   Gold for the peak-solar day, red for the peak-consumption day. */
+.daily-table tr.record-solar td:first-child { box-shadow: inset 3px 0 0 var(--accent-3); }
+.daily-table tr.record-load  td:first-child { box-shadow: inset 3px 0 0 var(--danger); }
+.daily-table tr.record-solar.record-load td:first-child {
+  box-shadow: inset 3px 0 0 var(--accent-3), inset 6px 0 0 var(--danger);
+}
+
+.today-badge {
+  display: inline-block;
+  font-size: 9px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  color: var(--pow-green);
+  border: 1px solid var(--pow-green);
+  border-radius: 4px;
+  padding: 1px 5px;
+  margin-left: 6px;
+  vertical-align: 1px;
+}
+
+/* Charged-source split (solar vs AC) under the Today "kWh charged" KPI —
+   muted annotation line, hidden entirely on single-source days. */
+.charged-split small { color: var(--text-dim); letter-spacing: .2px; }
+.charged-split { margin-top: 2px; }
+
+/* Device-switch loading state: header pill with a spinner + dimmed tab
+   content while the new device's first data frame is in flight. */
+.switch-pill { display: inline-flex; align-items: center; gap: 7px;
+  color: var(--text-dim); }
+.spinner { width: 12px; height: 12px; flex: 0 0 auto;
+  border: 2px solid var(--text-dim); border-top-color: var(--pow-green);
+  border-radius: 50%; animation: spin .7s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+body.device-switching .tab-panel { opacity: .45; pointer-events: none;
+  transition: opacity .15s ease; }
+
+.fleet-source {
+  display: inline-block;
+  margin-left: 6px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  vertical-align: 1px;
+}
+.siseli-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  align-items: start;
+  gap: 12px;
+}
+.siseli-control.siseli-switch {
+  align-items: stretch;
+}
+.siseli-control.siseli-switch .switch {
+  flex: 0 0 auto;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+.siseli-control.siseli-switch .switch::after {
+  content: "";
+  width: 28px; height: 16px;
+  border-radius: 999px;
+  background: radial-gradient(circle at 8px 50%, #fff 5px, transparent 5.5px), var(--border);
+  transition: background .15s;
+}
+.siseli-control.siseli-switch .switch.on::after {
+  background: radial-gradient(circle at 20px 50%, #fff 5px, transparent 5.5px), var(--pow-green);
+}
+/* Two reserved label lines keep inputs aligned across a grid row. */
+.siseli-controls .siseli-control .auto-label,
+.inverter-controls-grid .siseli-control .auto-label {
+  min-height: 2.6em;
+  display: flex;
+  align-items: flex-end;
+}
+#siseli-hybrid-pull-row .switch {
+  cursor: pointer;
+}
+.lan-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 18px 0 8px;
+}
+.lan-toggle {
+  flex: 0 0 auto;
+  min-width: 72px;
+  padding: 8px 16px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-elev-2);
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: 14px;
+  cursor: pointer;
+}
+.lan-toggle.on {
+  border-color: var(--pow-green);
+  color: var(--pow-green);
+  background: rgba(74,222,128,.06);
+}
+.lan-streams {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 0 8px;
+}
+.lan-streams label {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+.lan-stream-enc {
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+.mqtt-capture {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev-2);
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-x: auto;
+}
+.lan-readings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 4px 0 8px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--text);
+}
+.siseli-device-settings {
+  display: flex;
+  flex-direction: column;
+}
+.siseli-setting-row {
+  display: grid;
+  grid-template-columns: minmax(160px, 1.4fr) minmax(96px, 180px) auto auto auto;
+  gap: 8px 12px;
+  align-items: center;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+.siseli-setting-row.is-known {
+  grid-template-columns: minmax(160px, 1.4fr) minmax(180px, 1fr) auto;
+}
+.siseli-setting-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.siseli-setting-label .auto-label { text-transform: none; letter-spacing: 0; font-size: 14px; color: var(--text); }
+.siseli-setting-row input[type="number"] {
+  width: 100%;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  color-scheme: dark;
+  padding: 8px 10px;
+  font-family: inherit;
+  font-size: 14px;
+}
+.siseli-setting-row input[type="number"]:focus { border-color: var(--pow-green); outline: none; }
+.siseli-setting-editor .siseli-control { margin: 0; }
+.siseli-pin {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  user-select: none;
+  cursor: pointer;
+}
+.siseli-pin input { accent-color: var(--pow-green); }
+.dev-alias-dd {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.dev-alias-dd input {
+  flex: 1 1 160px;
+  min-width: 0;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  padding: 8px 10px;
+  font-family: inherit;
+  font-size: 14px;
+}
+.dev-alias-dd input:focus { border-color: var(--pow-green); outline: none; }
+@media (max-width: 720px) {
+  .siseli-setting-row, .siseli-setting-row.is-known { grid-template-columns: 1fr 1fr; }
+  .siseli-setting-label { grid-column: 1 / -1; }
+}
+
+/* BLE inspection controls and raw capture data. */
+#tab-ble .form-row { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 16px 0; }
+#tab-ble .form-row label { display: flex; flex-direction: column; gap: 6px; }
+#tab-ble input:not([type="checkbox"]) { padding: 9px; border: 1px solid var(--border-soft); border-radius: 8px; background: var(--bg-elev-2); color: var(--text); max-width: 100%; }
+#tab-ble pre { overflow-wrap: anywhere; font-size: 12px; }
+#ble-captures p, #ble-gatt label { overflow-wrap: anywhere; }
+#ble-captures .btn { margin: 4px; }

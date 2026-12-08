@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"github.com/compdani/jackery-monitor/internal/bridge"
+	"github.com/compdani/jackery-monitor/internal/jackery"
 	"os"
 	"strconv"
 	"time"
@@ -30,8 +30,8 @@ func (a cloudAccounts) Clear() error {
 	return e
 }
 func (s *Server) UseNativeCloud() {
-	s.Bridge = &bridge.Native{Accounts: cloudAccounts{s}, Configure: func(c *bridge.Cloud) error {
-		config, err := bridge.TLSFromCA(os.Getenv("JACKERY_MQTT_CA_FILE"))
+	s.Cloud = &jackery.Native{Accounts: cloudAccounts{s}, Configure: func(c *jackery.Cloud) error {
+		config, err := jackery.TLSFromCA(os.Getenv("JACKERY_MQTT_CA_FILE"))
 		if err != nil {
 			return err
 		}
@@ -57,7 +57,7 @@ func (s *Server) UseNativeCloud() {
 }
 
 func (s *Server) RunNativeRealtime(ctx context.Context) {
-	if native, ok := s.Bridge.(*bridge.Native); ok {
+	if native, ok := s.Cloud.(*jackery.Native); ok {
 		native.Realtime(ctx, func(p map[string]any) {
 			s.acceptSnapshot(ctx, p)
 			s.rescueTick(ctx, float64(time.Now().UnixNano())/1e9, p)

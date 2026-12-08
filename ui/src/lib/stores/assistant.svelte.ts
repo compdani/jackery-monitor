@@ -1,4 +1,4 @@
-import { api, apiPost, API_BASE, ApiError } from '../api';
+import { api, apiPost, API_BASE } from '../api';
 import {
   KEYS,
   getJson,
@@ -383,20 +383,12 @@ class AssistantStore {
         autopilot: this.autopilot,
         model: this.model || undefined,
       };
-      const res = await fetch(`${API_BASE}/assistant/chat`, {
-        method: 'POST',
-        credentials: 'same-origin',
-        cache: 'no-store',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-        signal: this.#abort.signal,
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new ApiError(res.status, (data as { detail?: string })?.detail || `HTTP ${res.status}`);
-      }
-      const msg = (data as { message?: AssistantMessage }).message;
-      const pending = (data as { pending_tools?: PendingTool[] }).pending_tools || [];
+      const data = await api<{ message?: AssistantMessage; pending_tools?: PendingTool[] }>(
+        '/assistant/chat',
+        { method: 'POST', body: JSON.stringify(body), signal: this.#abort.signal },
+      );
+      const msg = data.message;
+      const pending = data.pending_tools || [];
       // Replace optimistic user bubble by reloading conversation messages
       await this.selectConversation(convId);
       if (msg && !this.messages.some((m) => m.id === msg.id)) {
@@ -493,19 +485,11 @@ class AssistantStore {
         const fd = new FormData();
         fd.append('conversation_id', convId);
         fd.append('file', file);
-        const res = await fetch(`${API_BASE}/assistant/attachments`, {
+        const att = await api<PendingAttachment>('/assistant/attachments', {
           method: 'POST',
-          credentials: 'same-origin',
           body: fd,
+          errorFallback: (status) => `Upload failed (${status})`,
         });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          throw new ApiError(
-            res.status,
-            (data as { detail?: string })?.detail || `Upload failed (${res.status})`,
-          );
-        }
-        const att = data as PendingAttachment;
         const previewUrl = att.mime?.startsWith('image/')
           ? `${API_BASE}/assistant/attachments/${encodeURIComponent(att.id)}`
           : undefined;

@@ -112,7 +112,7 @@ func TestConversationChatAndCascade(t *testing.T) {
 		jsonOut(w, 200, map[string]any{"choices": []any{map[string]any{"message": map[string]any{"role": "assistant", "content": "answer"}}}})
 	}))
 	defer fake.Close()
-	s.AIHTTP = fake.Client()
+	s.ai.HTTP = fake.Client()
 	for key, v := range map[string]map[string]any{"ai_provider": {"provider": "openai"}, "anthropic_prefs": {"openai_compat_preset": "custom", "openai_base_url": fake.URL}} {
 		if err := s.Store.Put("settings", key, "", v); err != nil {
 			t.Fatal(err)
@@ -158,12 +158,12 @@ func TestConversationChatAndCascade(t *testing.T) {
 	}
 }
 
-type contractBridge struct {
+type contractCloud struct {
 	method string
 	params map[string]any
 }
 
-func (b *contractBridge) Call(_ context.Context, m string, p map[string]any) (map[string]any, error) {
+func (b *contractCloud) Call(_ context.Context, m string, p map[string]any) (map[string]any, error) {
 	b.method = m
 	b.params = p
 	return map[string]any{"events": []any{}}, nil
@@ -171,8 +171,8 @@ func (b *contractBridge) Call(_ context.Context, m string, p map[string]any) (ma
 func TestQueryForwardingAndDeviceView(t *testing.T) {
 	s, h := testServer(t)
 	token := contractToken(t, h)
-	b := &contractBridge{}
-	s.Bridge = b
+	b := &contractCloud{}
+	s.Cloud = b
 	contractJSON(t, h, "GET", "/api/events?since=123&limit=2", "", token, 200)
 	if b.method != "get_events" || b.params["since"] != "123" || b.params["limit"] != "2" {
 		t.Fatal(b)
@@ -181,7 +181,7 @@ func TestQueryForwardingAndDeviceView(t *testing.T) {
 	if b.params["device_sn"] != "SN-B" {
 		t.Fatal(b)
 	}
-	s.snapshot = map[string]any{"device": map[string]any{"device_sn": "SN-A"}, "telemetry": map[string]any{"battery_percent": 80.0}}
+	s.live.snapshot = map[string]any{"device": map[string]any{"device_sn": "SN-A"}, "telemetry": map[string]any{"battery_percent": 80.0}}
 	if err := s.Store.Put("devices", "SN-B", "SN-B", map[string]any{"device": map[string]any{"device_id": "id-B", "device_sn": "SN-B"}, "telemetry": map[string]any{"battery_percent": 42.0}, "last_update_ts": 123.0}); err != nil {
 		t.Fatal(err)
 	}

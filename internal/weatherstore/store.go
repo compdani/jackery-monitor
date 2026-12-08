@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/compdani/jackery-monitor/internal/num"
 	"reflect"
 	"strconv"
 	"time"
@@ -53,7 +54,7 @@ func (p PocketWeatherStore) SaveWeather(key string, w Weather) error {
 			}
 		}
 		for _, r := range w.Hourly {
-			ts := Number(r, "ts")
+			ts := num.FloatFrom(r, "ts")
 			if ts > float64(w.FetchedAt) {
 				continue
 			}
@@ -148,13 +149,13 @@ func (p PocketWeatherStore) SaveSolarHistory(sn string, site SolarSite, hourly [
 			}
 		}
 		for _, r := range hourly {
-			ts := int64(Number(r, "ts"))
+			ts := int64(num.FloatFrom(r, "ts"))
 			if ts < cutoff {
 				continue
 			}
-			w := Number(r, "watts")
+			w := num.FloatFrom(r, "watts")
 			k := strconv.FormatInt(ts, 10)
-			if prev, ok := merged[k]; !ok || Number(map[string]any{"v": prev}, "v") != w {
+			if prev, ok := merged[k]; !ok || num.FloatValue(prev) != w {
 				merged[k] = w
 				changed = true
 			}
@@ -182,7 +183,7 @@ func (p PocketWeatherStore) LoadSolarHistory(sn string, site SolarSite, since in
 	raw, _ := row["hours"].(map[string]any)
 	for k, v := range raw {
 		if ts, e := strconv.ParseInt(k, 10, 64); e == nil && ts >= since {
-			out[ts] = Number(map[string]any{"v": v}, "v")
+			out[ts] = num.FloatValue(v)
 		}
 	}
 	return out, nil

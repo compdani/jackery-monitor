@@ -1,0 +1,12 @@
+/* ============== Standalone auth page (/login, /setup) ============== */
+.auth-page {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+.auth-page .login-card {
+  max-width: 400px;
+  width: 100%;
+}

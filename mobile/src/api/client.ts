@@ -1,4 +1,4 @@
-import { readRealtimeQuery } from '../../../web/realtime.js';
+import { readRealtimeQuery } from '../../../ui/src/lib/realtimeTransport.js';
 import { useConnection } from "../store/connection";
 import { useLive } from "../store/live";
 import { useSession } from "../store/session";

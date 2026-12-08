@@ -1,6 +1,7 @@
 package forecast
 
 import (
+	"github.com/compdani/jackery-monitor/internal/num"
 	"math"
 	"sort"
 )
@@ -12,7 +13,7 @@ func sortedHistory(rows []Row) []Row {
 			out = append(out, r)
 		}
 	}
-	sort.SliceStable(out, func(i, j int) bool { return Number(out[i], "ts") < Number(out[j], "ts") })
+	sort.SliceStable(out, func(i, j int) bool { return num.FloatFrom(out[i], "ts") < num.FloatFrom(out[j], "ts") })
 	return out
 }
 func upperMedian(v []float64) float64   { sort.Float64s(v); return v[len(v)/2] }
@@ -32,11 +33,11 @@ func FitInverterOverhead(history []Row, capacity float64) (float64, int) {
 		if a["system_soc"] != nil && b["system_soc"] != nil {
 			minDrop = .5
 		}
-		dt := (Number(b, "ts") - Number(a, "ts")) / 3600
-		if *sa-*sb < minDrop || Number(a, "solar_wh") > 50 || Number(a, "ac_input_wh") > 50 || dt < .5 || dt > 6 {
+		dt := (num.FloatFrom(b, "ts") - num.FloatFrom(a, "ts")) / 3600
+		if *sa-*sb < minDrop || num.FloatFrom(a, "solar_wh") > 50 || num.FloatFrom(a, "ac_input_wh") > 50 || dt < .5 || dt > 6 {
 			continue
 		}
-		load := Number(a, "output_wh") / dt
+		load := num.FloatFrom(a, "output_wh") / dt
 		if load < 50 {
 			continue
 		}
@@ -59,8 +60,8 @@ func cleanDischargeRuns(rows []Row, capacity float64, requireSystem bool) []disc
 	var runs [][]Row
 	var current []Row
 	for _, r := range rows {
-		clean := Number(r, "solar_wh") <= 20 && Number(r, "ac_input_wh") <= 20 && RowSOC(r) != nil && (!requireSystem || r["system_soc"] != nil)
-		gap := len(current) > 0 && (Number(r, "ts")-Number(current[len(current)-1], "ts"))/3600 > 1.5
+		clean := num.FloatFrom(r, "solar_wh") <= 20 && num.FloatFrom(r, "ac_input_wh") <= 20 && RowSOC(r) != nil && (!requireSystem || r["system_soc"] != nil)
+		gap := len(current) > 0 && (num.FloatFrom(r, "ts")-num.FloatFrom(current[len(current)-1], "ts"))/3600 > 1.5
 		if !clean || gap {
 			if len(current) > 0 {
 				runs = append(runs, current)
@@ -80,7 +81,7 @@ func cleanDischargeRuns(rows []Row, capacity float64, requireSystem bool) []disc
 			continue
 		}
 		a, b := run[0], run[len(run)-1]
-		dt := (Number(b, "ts") - Number(a, "ts")) / 3600
+		dt := (num.FloatFrom(b, "ts") - num.FloatFrom(a, "ts")) / 3600
 		sa, sb := RowSOC(a), RowSOC(b)
 		minDrop := 3.0
 		if a["system_soc"] != nil && b["system_soc"] != nil {
@@ -91,7 +92,7 @@ func cleanDischargeRuns(rows []Row, capacity float64, requireSystem bool) []disc
 		}
 		load := 0.0
 		for _, r := range run[:len(run)-1] {
-			load += Number(r, "output_wh")
+			load += num.FloatFrom(r, "output_wh")
 		}
 		load /= dt
 		if load >= 50 {
@@ -127,11 +128,11 @@ func FitDrainModel(history []Row, capacity float64, packs int) (float64, float64
 		if a["system_soc"] != nil && b["system_soc"] != nil {
 			minDrop = .5
 		}
-		dt := (Number(b, "ts") - Number(a, "ts")) / 3600
-		if *sa-*sb < minDrop || Number(a, "solar_wh") > 20 || Number(a, "ac_input_wh") > 20 || dt < .5 || dt > 6 {
+		dt := (num.FloatFrom(b, "ts") - num.FloatFrom(a, "ts")) / 3600
+		if *sa-*sb < minDrop || num.FloatFrom(a, "solar_wh") > 20 || num.FloatFrom(a, "ac_input_wh") > 20 || dt < .5 || dt > 6 {
 			continue
 		}
-		load := Number(a, "output_wh") / dt
+		load := num.FloatFrom(a, "output_wh") / dt
 		if load < 50 {
 			continue
 		}
@@ -200,7 +201,7 @@ func Readiness(history []Row, capacity float64) Row {
 	reason := "no_history"
 	ready := false
 	if len(rows) >= 2 {
-		span = (Number(rows[len(rows)-1], "ts") - Number(rows[0], "ts")) / 3600
+		span = (num.FloatFrom(rows[len(rows)-1], "ts") - num.FloatFrom(rows[0], "ts")) / 3600
 		_, n = FitInverterOverhead(history, capacity)
 		ready = span >= 24
 		reason = "calibrating"

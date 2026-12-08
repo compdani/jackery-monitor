@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"errors"
+	numutil "github.com/compdani/jackery-monitor/internal/num"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"math"
@@ -19,7 +20,7 @@ const EnergyRollupVersion = 4
 var ErrEnergyBuilding = errors.New("energy history is being prepared")
 
 func rollupsReady(row map[string]any) bool {
-	return row != nil && num(row["version"]) == EnergyRollupVersion && row["ready"] == true
+	return row != nil && numutil.FloatFrom(row, "version") == EnergyRollupVersion && row["ready"] == true
 }
 
 // One call performs at most one UTC day of work. Cursor state survives restart;
@@ -51,7 +52,7 @@ func (s *Store) EnsureEnergyRollups(sn string) error {
 		if rollupsReady(ready) && dirty == nil {
 			return nil
 		}
-		if ready == nil || num(ready["version"]) != EnergyRollupVersion {
+		if ready == nil || numutil.FloatFrom(ready, "version") != EnergyRollupVersion {
 			var bounds struct {
 				First *float64 `db:"first"`
 				Last  *float64 `db:"last"`
@@ -79,11 +80,11 @@ func (s *Store) EnsureEnergyRollups(sn string) error {
 		initial := !rollupsReady(ready)
 		since, until := 0.0, 0.0
 		if initial {
-			since = num(ready["cursor"])
-			until = math.Min(num(ready["until"]), since+86400)
+			since = numutil.FloatFrom(ready, "cursor")
+			until = math.Min(numutil.FloatFrom(ready, "until"), since+86400)
 		} else if dirty != nil {
-			since = math.Floor(num(dirty["since"])/60) * 60
-			until = math.Min(math.Ceil(num(dirty["until"])/60)*60, math.Floor(since/86400)*86400+86400)
+			since = math.Floor(numutil.FloatFrom(dirty, "since")/60) * 60
+			until = math.Min(math.Ceil(numutil.FloatFrom(dirty, "until")/60)*60, math.Floor(since/86400)*86400+86400)
 		}
 		if until > since {
 			minutes, err := tx.energyMinutesRange(sn, since, until)
@@ -96,13 +97,13 @@ func (s *Store) EnsureEnergyRollups(sn string) error {
 			}
 			for _, row := range minutes {
 				params := dbx.Params{
-					"id": ID()[:15], "sn": sn, "ts": num(row["ts"]),
-					"input": num(row["input_wh"]), "output": num(row["output_wh"]),
-					"solar": num(row["solar_wh"]), "ac": num(row["ac_input_wh"]),
-					"diverted": num(row["solar_charge_diverted_wh"]), "coverage": num(row["solar_coverage_s"]),
+					"id": ID()[:15], "sn": sn, "ts": numutil.FloatFrom(row, "ts"),
+					"input": numutil.FloatFrom(row, "input_wh"), "output": numutil.FloatFrom(row, "output_wh"),
+					"solar": numutil.FloatFrom(row, "solar_wh"), "ac": numutil.FloatFrom(row, "ac_input_wh"),
+					"diverted": numutil.FloatFrom(row, "solar_charge_diverted_wh"), "coverage": numutil.FloatFrom(row, "solar_coverage_s"),
 				}
 				for column, field := range minuteTelemetry {
-					params[column] = num(row[field])
+					params[column] = numutil.FloatFrom(row, field)
 					params["has_"+column] = row[field] != nil
 				}
 				_, err := app.DB().NewQuery(`INSERT INTO energy_minutes (
@@ -117,9 +118,9 @@ func (s *Store) EnsureEnergyRollups(sn string) error {
 		}
 		if initial {
 			ready["cursor"] = until
-			ready["ready"] = until >= num(ready["until"])
+			ready["ready"] = until >= numutil.FloatFrom(ready, "until")
 		} else if dirty != nil {
-			if until < num(dirty["until"]) {
+			if until < numutil.FloatFrom(dirty, "until") {
 				dirty["since"] = until
 				if err := tx.Put("settings", dirtyKey, sn, dirty); err != nil {
 					return err

@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 /**
  * Dev API proxy target.
  *
- * Default: local FastAPI on :8000.
+ * Default: local Go server on :8000.
  * Point at a real NAS / tunnel to exercise live APIs without rebuilding:
  *
  *   JACKERY_DEV_API=https://jackery.example.com npm run dev --prefix ui
@@ -55,10 +55,6 @@ export default defineConfig(({ mode }) => {
       proxy: {
         '/api': proxyOpts,
         '/ws': { ...proxyOpts, target: target.ws, ws: true },
-        '/manifest.webmanifest': proxyOpts,
-        '/sw.js': proxyOpts,
-        // Icon + other server statics (Kit serves /_app itself in dev)
-        '/static': proxyOpts,
       },
     },
   };

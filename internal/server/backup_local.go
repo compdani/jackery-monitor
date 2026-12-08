@@ -2,14 +2,13 @@ package server
 
 import (
 	"context"
+	"github.com/compdani/jackery-monitor/internal/num"
 	"net/http"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/compdani/jackery-monitor/internal/forecast"
 )
 
 // Local-only backups (Pi scope): PocketBase archives named jackery-*.zip,
@@ -21,6 +20,8 @@ const backupPrefix = "jackery-"
 type backupRuntime struct {
 	mu      sync.Mutex
 	lastDay string
+	// Restore replaces PocketBase's restore-and-restart in tests.
+	Restore func(context.Context, string) error
 }
 
 type archive struct {
@@ -107,8 +108,8 @@ func (s *Server) runBackup(ctx context.Context, trigger string) map[string]any {
 	} else {
 		result["ok"] = true
 		keep := 30
-		if values, _, err := s.settingValues(); err == nil && forecast.Number(values, "backup_keep_count") >= 1 {
-			keep = int(forecast.Number(values, "backup_keep_count"))
+		if values, _, err := s.settingValues(); err == nil && num.FloatFrom(values, "backup_keep_count") >= 1 {
+			keep = int(num.FloatFrom(values, "backup_keep_count"))
 		}
 		removed, err := s.pruneArchives(call, keep)
 		if err != nil {
@@ -151,7 +152,7 @@ func (s *Server) backupTick(ctx context.Context, now time.Time) bool {
 		return false
 	}
 	local := now.Add(time.Duration(s.tzOffset()) * time.Second).UTC()
-	if float64(local.Hour()) != forecast.Number(values, "backup_schedule_hour") {
+	if float64(local.Hour()) != num.FloatFrom(values, "backup_schedule_hour") {
 		return false
 	}
 	day := local.Format("2006-01-02")
@@ -251,8 +252,8 @@ func (s *Server) setupRestore(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 func (s *Server) restoreArchive(ctx context.Context, name string) error {
-	if s.RestoreBackup != nil {
-		return s.RestoreBackup(ctx, name)
+	if s.backups.Restore != nil {
+		return s.backups.Restore(ctx, name)
 	}
 	return s.Store.App.RestoreBackup(ctx, name)
 }

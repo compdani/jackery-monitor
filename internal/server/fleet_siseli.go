@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/compdani/jackery-monitor/internal/num"
 	"net/http"
 	"strings"
 	"sync"
@@ -11,7 +12,6 @@ import (
 
 	"github.com/compdani/jackery-monitor/internal/ble"
 	"github.com/compdani/jackery-monitor/internal/ecoflow"
-	"github.com/compdani/jackery-monitor/internal/forecast"
 	"github.com/compdani/jackery-monitor/internal/siseli"
 )
 
@@ -77,7 +77,7 @@ func (s *Server) siseliTimezone(c *siseli.Credentials) string {
 }
 func (s *Server) siseliClient(c siseli.Credentials) (*siseli.Client, error) {
 	c.TimeZone = s.siseliTimezone(&c)
-	return siseli.NewClient(siseli.ClientOptions{Credentials: c, HTTP: s.SiseliHTTP, BaseURL: s.SiseliBaseURL, OnTokenRefreshed: func(fresh siseli.Credentials) {
+	return siseli.NewClient(siseli.ClientOptions{Credentials: c, HTTP: s.FleetIO.SiseliHTTP, BaseURL: s.FleetIO.SiseliBaseURL, OnTokenRefreshed: func(fresh siseli.Credentials) {
 		saved, err := s.siseliCreds()
 		if err != nil || saved == nil {
 			return
@@ -94,7 +94,7 @@ func (s *Server) siseliOverlay(sn string, tele map[string]any) map[string]any {
 	pref, _ := s.Store.Get("device_prefs", sn)
 	override := 0
 	if cached, err := s.Store.Get("devices", sn); err == nil {
-		override = int(forecast.Number(cached, "capacity_wh_override"))
+		override = int(num.FloatFrom(cached, "capacity_wh_override"))
 	}
 	reg := s.bmsRegistry()
 	out := ble.OverlayTelemetry(tele, ble.OverlayOpts{Packs: reg.ListPacksFor(sn), Live: s.bmsLive(), UseAsMain: reg.UseAsMain(sn), CapacityOverrideWh: override, IgnoreInverterSOC: pref["ignore_inverter_soc"] == true, CalcGrid: pref["calc_grid"] == true})
@@ -256,8 +256,8 @@ func (s *Server) siseliPollOnce(ctx context.Context) error {
 		}
 		tele := map[string]any(siseli.ToTelemetry(values))
 		interval := 300.0
-		if values, _, err := s.settingValues(); err == nil && forecast.Number(values, "siseli_poll_interval_s") > 0 {
-			interval = forecast.Number(values, "siseli_poll_interval_s")
+		if values, _, err := s.settingValues(); err == nil && num.FloatFrom(values, "siseli_poll_interval_s") > 0 {
+			interval = num.FloatFrom(values, "siseli_poll_interval_s")
 		}
 		tele["energy_max_gap_s"] = max(300, interval*1.5+30)
 		telemetry[sn] = map[string]any{"telemetry": tele, "ts": sampleTS, "origin": "http"}
@@ -327,8 +327,8 @@ func (s *Server) SiseliLoop(ctx context.Context) {
 			s.Store.App.Logger().Warn("siseli poll", "error", err)
 		}
 		wait := 300.0
-		if values, _, err := s.settingValues(); err == nil && forecast.Number(values, "siseli_poll_interval_s") > 0 {
-			wait = forecast.Number(values, "siseli_poll_interval_s")
+		if values, _, err := s.settingValues(); err == nil && num.FloatFrom(values, "siseli_poll_interval_s") > 0 {
+			wait = num.FloatFrom(values, "siseli_poll_interval_s")
 		}
 		select {
 		case <-ctx.Done():

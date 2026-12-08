@@ -311,13 +311,13 @@ func TestTeslaPollRecordsChargingCost(t *testing.T) {
 	now := time.Now().Unix()
 	fake.charge = `{"charging_state":"Charging","charge_energy_added":0,"charger_power":7,"battery_level":40,"timestamp":` + itoa(now*1000) + `}`
 	ctx := context.Background()
-	if wait := s.pollTeslaOnce(ctx); wait != 5*time.Minute {
+	if wait := s.teslaSvc().PollOnce(ctx); wait != 5*time.Minute {
 		t.Fatalf("charging poll interval %v", wait)
 	}
 	fake.charge = `{"charging_state":"Charging","charge_energy_added":9,"charger_power":7,"battery_level":55,"timestamp":` + itoa((now+3600)*1000) + `}`
-	s.pollTeslaOnce(ctx)
+	s.teslaSvc().PollOnce(ctx)
 	fake.charge = `{"charging_state":"Disconnected","timestamp":` + itoa((now+4000)*1000) + `}`
-	if wait := s.pollTeslaOnce(ctx); wait != 30*time.Minute {
+	if wait := s.teslaSvc().PollOnce(ctx); wait != 30*time.Minute {
 		t.Fatalf("idle poll interval %v", wait)
 	}
 	w := request(h, "GET", "/api/tesla/charging/sessions", "", token)
@@ -332,7 +332,7 @@ func TestTeslaPollRecordsChargingCost(t *testing.T) {
 	}
 	// While asleep the poller does not request vehicle_data.
 	fake.state = "asleep"
-	s.pollTeslaOnce(ctx)
+	s.teslaSvc().PollOnce(ctx)
 }
 
 func TestTeslaAppTokenAuthenticates(t *testing.T) {

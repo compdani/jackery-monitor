@@ -41,7 +41,7 @@ func rescueRule(t *testing.T, s *Server, id, scope, host, action string, enabled
 func TestRescueRunnerRetryLatchAuditAndRestart(t *testing.T) {
 	s, _ := testServer(t)
 	fake := &rescueSwitchFake{fail: true}
-	s.RescueSwitch = fake
+	s.rescue.Switch = fake
 	rescueRule(t, s, "r1", "SN-A", "plug-A", "on", true)
 	s.rescueTick(context.Background(), rt, rescuePacket(rt, 3))
 	st := s.rescue.states["SN-A"]
@@ -67,7 +67,7 @@ func TestRescueRunnerRetryLatchAuditAndRestart(t *testing.T) {
 			t.Fatal(key, audit)
 		}
 	}
-	restarted := &Server{Store: s.Store, Key: s.Key, RescueSwitch: fake}
+	restarted := &Server{Store: s.Store, Key: s.Key, rescue: rescueRuntime{Switch: fake}}
 	restarted.rescueTick(context.Background(), rt+120, nil)
 	if len(fake.hosts) != 3 || !restarted.rescue.states["SN-A"].Fired {
 		t.Fatal("restart lost latch")
@@ -88,7 +88,7 @@ func TestRescueRunnerRetryLatchAuditAndRestart(t *testing.T) {
 func TestRescuePlugSelectionAndFleet(t *testing.T) {
 	s, _ := testServer(t)
 	fake := &rescueSwitchFake{}
-	s.RescueSwitch = fake
+	s.rescue.Switch = fake
 	rescueRule(t, s, "a", "SN-A", "disabled", "on", false)
 	rescueRule(t, s, "b", "SN-A", "off-plug", "off", true)
 	rescueRule(t, s, "c", "OTHER", "wrong-device", "on", true)
@@ -110,7 +110,7 @@ func TestRescuePlugSelectionAndFleet(t *testing.T) {
 func TestRescueNoHostAndNoSourceTimestamp(t *testing.T) {
 	s, _ := testServer(t)
 	fake := &rescueSwitchFake{}
-	s.RescueSwitch = fake
+	s.rescue.Switch = fake
 	p := rescuePacket(rt, 2)
 	delete(p, "last_update_ts")
 	s.rescueTick(context.Background(), rt, p)
@@ -136,8 +136,8 @@ func (failingPoll) Call(context.Context, string, map[string]any) (map[string]any
 func TestFailedPollStillRunsRescue(t *testing.T) {
 	s, _ := testServer(t)
 	fake := &rescueSwitchFake{fail: true}
-	s.RescueSwitch = fake
-	s.Bridge = failingPoll{}
+	s.rescue.Switch = fake
+	s.Cloud = failingPoll{}
 	now := float64(time.Now().UnixNano()) / 1e9
 	rescueRule(t, s, "r", "SN-A", "plug-A", "on", true)
 	s.rescueTick(context.Background(), now-61, rescuePacket(now-61, 2))
@@ -151,7 +151,7 @@ func TestRescueConfigurationAndStatus(t *testing.T) {
 	s, h := testServer(t)
 	token := contractToken(t, h)
 	fake := &rescueSwitchFake{}
-	s.RescueSwitch = fake
+	s.rescue.Switch = fake
 	contractJSON(t, h, "GET", "/api/rescue/status", "", "", 401)
 	cfg := contractJSON(t, h, "GET", "/api/rescue/config", "", token, 200)
 	if cfg["enabled"] != true || cfg["stale_fire_s"] != 60.0 {
@@ -206,8 +206,8 @@ func TestRescueTimerRunsWhileCloudPollIsBlocked(t *testing.T) {
 	}
 	started := make(chan struct{})
 	called := make(chan string, 1)
-	s.Bridge = blockedRescuePoll{started}
-	s.RescueSwitch = rescueNotifySwitch{called}
+	s.Cloud = blockedRescuePoll{started}
+	s.rescue.Switch = rescueNotifySwitch{called}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	pollDone := make(chan struct{})
@@ -230,7 +230,7 @@ func TestRescueTimerRunsWhileCloudPollIsBlocked(t *testing.T) {
 func TestRescueRetriesFailedAuditPersistenceWithoutRetoggling(t *testing.T) {
 	s, _ := testServer(t)
 	fake := &rescueSwitchFake{}
-	s.RescueSwitch = fake
+	s.rescue.Switch = fake
 	rescueRule(t, s, "r", "SN-A", "plug-A", "on", true)
 	_, err := s.Store.App.DB().NewQuery(`CREATE TRIGGER fail_rescue_audit BEFORE INSERT ON automation_decisions BEGIN SELECT RAISE(ABORT, 'synthetic disk failure'); END`).Execute()
 	if err != nil {

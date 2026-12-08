@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/compdani/jackery-monitor/internal/num"
 	"io"
 	"net"
 	"net/http"
@@ -296,7 +297,7 @@ func (d *smartDevice) Update(ctx context.Context) error {
 	d.info = info
 	d.power = nil
 	if res, err := d.t.request(ctx, "get_current_power", nil); err == nil {
-		if v, ok := toFloat(res["current_power"]); ok {
+		if v, ok := num.Float(res["current_power"]); ok {
 			d.power = &v
 		}
 	}

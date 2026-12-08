@@ -12,6 +12,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/compdani/jackery-monitor/internal/ota"
 )
 
 // otaZip builds a minimal iOS-only `npm run ota` export.
@@ -126,7 +128,7 @@ func TestOtaUploadPublishManifestAssetRollback(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("upload %d %s", w.Code, w.Body)
 	}
-	var up otaInfo
+	var up ota.Info
 	_ = json.Unmarshal(w.Body.Bytes(), &up)
 	if up.Status != "published" || up.RuntimeVersion != "0.3.0" || len(up.Platforms) != 1 || up.Platforms[0] != "ios" {
 		t.Fatalf("uploaded %+v", up)
@@ -193,7 +195,7 @@ func TestOtaUploadPublishManifestAssetRollback(t *testing.T) {
 
 	// A second publish supersedes and mints a new id; list shows both.
 	w = serve(h, otaUploadReq(t, otaZip(t, goodExport()), map[string]string{"runtime_version": "0.3.0", "publish": "1"}, token))
-	var second otaInfo
+	var second ota.Info
 	_ = json.Unmarshal(w.Body.Bytes(), &second)
 	if second.UpdateID == up.UpdateID {
 		t.Fatal("re-publish must mint a new update id")
@@ -201,7 +203,7 @@ func TestOtaUploadPublishManifestAssetRollback(t *testing.T) {
 	lr := httptest.NewRequest("GET", "/api/ota/updates", nil)
 	lr.Header.Set("Authorization", "Bearer "+token)
 	w = serve(h, lr)
-	var list []otaInfo
+	var list []ota.Info
 	_ = json.Unmarshal(w.Body.Bytes(), &list)
 	active := 0
 	for _, u := range list {

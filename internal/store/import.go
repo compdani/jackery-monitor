@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	numutil "github.com/compdani/jackery-monitor/internal/num"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"io"
@@ -56,17 +57,6 @@ var historyTables = []historyTable{
 }
 var energyFields = []string{"input_wh", "output_wh", "solar_wh", "ac_input_wh", "solar_charge_diverted_wh"}
 
-func num(v any) float64 {
-	switch x := v.(type) {
-	case float64:
-		return x
-	case int64:
-		return float64(x)
-	case int:
-		return float64(x)
-	}
-	return 0
-}
 func text(v any) string {
 	if v == nil {
 		return ""
@@ -86,7 +76,7 @@ func historyIdentity(t historyTable, p map[string]any) (string, error) {
 		parts = append(parts, p[k])
 	}
 	if t.name == "samples" {
-		return SampleKey(text(p["device_sn"]), num(p["bucket"])), nil
+		return SampleKey(text(p["device_sn"]), numutil.FloatFrom(p, "bucket")), nil
 	}
 	if t.name == "devices" {
 		return text(p["device_sn"]), nil
@@ -95,7 +85,7 @@ func historyIdentity(t historyTable, p map[string]any) (string, error) {
 		return text(p["id"]), nil
 	}
 	if t.name == "forecast_predictions" {
-		return fmt.Sprintf("forecast:%s:%.0f:%.0f", text(p["device_sn"]), num(p["made_at"]), num(p["target"])), nil
+		return fmt.Sprintf("forecast:%s:%.0f:%.0f", text(p["device_sn"]), numutil.FloatFrom(p, "made_at"), numutil.FloatFrom(p, "target")), nil
 	}
 	if t.name == "daily_solar_summary" {
 		return "daily:" + text(p["device_sn"]) + ":" + text(p["date"]), nil
@@ -117,7 +107,7 @@ func normalizeHistory(t historyTable, p map[string]any) (map[string]any, string)
 	}
 	for _, k := range []string{"ts", "bucket", "made_at", "decided_at", "created_at", "applied_at", "fired_at", "updated_at", "last_seen"} {
 		if p[k] != nil {
-			p["ts"] = num(p[k])
+			p["ts"] = numutil.FloatFrom(p, k)
 			break
 		}
 	}
@@ -143,7 +133,7 @@ func normalizeHistory(t historyTable, p map[string]any) (map[string]any, string)
 		p["packs"] = []any{map[string]any{"pack_sn": p["pack_sn"], "rb": p["soc_pct"], "input_w": p["input_w"], "output_w": p["output_w"], "device_order": p["device_order"], "internal_temp_c": p["internal_temp_c"], "error_code": p["error_code"]}}
 	}
 	if t.name == "devices" {
-		p = map[string]any{"device": p, "ts": num(p["last_seen"]), "capacity_wh_override": p["capacity_wh_override"], "_legacy_table": t.name}
+		p = map[string]any{"device": p, "ts": numutil.FloatFrom(p, "last_seen"), "capacity_wh_override": p["capacity_wh_override"], "_legacy_table": t.name}
 	}
 	return p, sn
 }
@@ -248,7 +238,7 @@ func (s *Store) ImportHistory(ctx context.Context, path string, opt HistoryImpor
 				seen[key] = true
 				for _, field := range energyFields {
 					if spec.name == "samples" {
-						r.SourceWh[field] += num(p[field])
+						r.SourceWh[field] += numutil.FloatFrom(p, field)
 					}
 				}
 				r.SourceCount++
@@ -303,7 +293,7 @@ func (s *Store) ImportHistory(ctx context.Context, path string, opt HistoryImpor
 				r.DestinationCount++
 				if spec.name == "samples" {
 					for _, field := range energyFields {
-						r.DestinationWh[field] += num(dest[field])
+						r.DestinationWh[field] += numutil.FloatFrom(dest, field)
 					}
 				}
 			}
@@ -355,7 +345,7 @@ func (s *Store) prepareAttachment(p map[string]any, opt HistoryImportOptions) (i
 		return 0, err
 	}
 	digest := hex.EncodeToString(hash.Sum(nil))
-	if p["size"] != nil && int64(num(p["size"])) != size {
+	if p["size"] != nil && int64(numutil.FloatFrom(p, "size")) != size {
 		return 0, errors.New("attachment size mismatch")
 	}
 	if opt.DryRun {

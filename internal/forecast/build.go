@@ -2,6 +2,7 @@ package forecast
 
 import (
 	"github.com/compdani/jackery-monitor/internal/automation"
+	"github.com/compdani/jackery-monitor/internal/num"
 	"math"
 	"sort"
 	"strconv"
@@ -43,7 +44,7 @@ func Build(history, weather []Row, start, capacity float64, o BuildOptions) Row 
 	}
 	completed := make([]Row, 0, len(history))
 	for _, row := range history {
-		ts := int64(Number(row, "ts"))
+		ts := int64(num.FloatFrom(row, "ts"))
 		if ts > 0 && ts/3600*3600+3600 <= o.Now {
 			completed = append(completed, row)
 		}
@@ -102,12 +103,12 @@ func Build(history, weather []Row, start, capacity float64, o BuildOptions) Row 
 	peak, total := 0.0, 0.0
 	for _, r := range history {
 		if r["output_w"] != nil {
-			v := Number(r, "output_w")
+			v := num.FloatFrom(r, "output_w")
 			vals = append(vals, v)
 			total += v
 		}
-		if Number(r, "ts") >= float64(o.Now-14*86400) {
-			peak = math.Max(peak, Number(r, "solar_w"))
+		if num.FloatFrom(r, "ts") >= float64(o.Now-14*86400) {
+			peak = math.Max(peak, num.FloatFrom(r, "solar_w"))
 		}
 	}
 	avg, p95 := 0.0, 0.0
@@ -131,7 +132,7 @@ func Build(history, weather []Row, start, capacity float64, o BuildOptions) Row 
 	hours := []Row{}
 	fs, om := 0, 0
 	for _, w := range weather {
-		ts := int64(Number(w, "ts"))
+		ts := int64(num.FloatFrom(w, "ts"))
 		if ts <= o.Now {
 			continue
 		}
@@ -141,7 +142,7 @@ func Build(history, weather []Row, start, capacity float64, o BuildOptions) Row 
 		begin := ts - 3600
 		duration := clamp(float64(ts-max(o.Now, begin))/3600, 0, 1)
 		t := time.Unix(begin+int64(o.Offset), 0).UTC()
-		ghi := Number(w, "ghi_w_m2")
+		ghi := num.FloatFrom(w, "ghi_w_m2")
 		uncapped, shadeMult := shade.ApplyOpenMeteo(k, ghi, w, t.Hour(), begin, shape[t.Hour()])
 		rawSolar := math.Max(0, k*ghi)
 		source := "open_meteo"
@@ -174,7 +175,7 @@ func Build(history, weather []Row, start, capacity float64, o BuildOptions) Row 
 		} else if !asleep {
 			load = ExpectedLoad(profile, begin, o.Offset, pct, effective)
 		}
-		hours = append(hours, Row{"ts": ts, "duration_h": round(duration, 6), "solar_w": round(solar, 1), "ghi_w_m2": round(ghi, 1), "solar_w_raw": round(rawSolar, 1), "solar_shade_factor": round(shadeMult, 3), "solar_w_uncapped": round(uncapped, 1), "solar_capped": solar < uncapped, "solar_source": source, "load_w": round(load, 1), "cloud_cover_pct": round(Number(w, "cloud_cover_pct"), 1)})
+		hours = append(hours, Row{"ts": ts, "duration_h": round(duration, 6), "solar_w": round(solar, 1), "ghi_w_m2": round(ghi, 1), "solar_w_raw": round(rawSolar, 1), "solar_shade_factor": round(shadeMult, 3), "solar_w_uncapped": round(uncapped, 1), "solar_capped": solar < uncapped, "solar_source": source, "load_w": round(load, 1), "cloud_cover_pct": round(num.FloatFrom(w, "cloud_cover_pct"), 1)})
 	}
 	sim := o.Simulation
 	sim.ChargeEfficiency = &eff
@@ -211,32 +212,32 @@ func SolarCalibration(history, weather []Row, k float64) Row {
 	solar, soc := map[int64]float64{}, map[int64]float64{}
 	ac := map[int64]bool{}
 	for _, r := range history {
-		ts := int64(Number(r, "ts"))
+		ts := int64(num.FloatFrom(r, "ts"))
 		if ts <= 0 {
 			continue
 		}
 		h := ts / 3600 * 3600
-		solar[h] = math.Max(solar[h], Number(r, "solar_w"))
+		solar[h] = math.Max(solar[h], num.FloatFrom(r, "solar_w"))
 		if v := RowSOC(r); v != nil {
 			old, ok := soc[h]
 			if !ok || *v < old {
 				soc[h] = *v
 			}
 		}
-		if Number(r, "ac_input_w") > 50 {
+		if num.FloatFrom(r, "ac_input_w") > 50 {
 			ac[h] = true
 		}
 	}
 	var head, clear, broad []float64
 	for _, w := range weather {
-		h := int64(Number(w, "ts"))/3600*3600 - 3600
-		ghi := Number(w, "ghi_w_m2")
+		h := int64(num.FloatFrom(w, "ts"))/3600*3600 - 3600
+		ghi := num.FloatFrom(w, "ghi_w_m2")
 		if ghi <= 50 || solar[h] <= 0 {
 			continue
 		}
 		ratio := solar[h] / (k * ghi)
 		broad = append(broad, ratio)
-		if ghi >= 700 && Number(w, "cloud_cover_pct") <= 30 {
+		if ghi >= 700 && num.FloatFrom(w, "cloud_cover_pct") <= 30 {
 			clear = append(clear, ratio)
 			if v, ok := soc[h]; ok && v <= 70 && !ac[h] {
 				head = append(head, ratio)
@@ -272,20 +273,20 @@ func SummarizeDays(hours []Row, start *float64, offset int) []Row {
 		if day == nil {
 			return
 		}
-		day["surplus_wh"] = round(Number(day, "solar_wh")-Number(day, "load_wh"), 1)
+		day["surplus_wh"] = round(num.FloatFrom(day, "solar_wh")-num.FloatFrom(day, "load_wh"), 1)
 		for _, k := range []string{"solar_wh", "load_wh", "min_soc", "start_soc", "end_soc", "peak_solar_w"} {
 			if day[k] != nil {
-				day[k] = round(Number(day, k), 1)
+				day[k] = round(num.FloatFrom(day, k), 1)
 			}
 		}
 		out = append(out, day)
 		if day["end_soc"] != nil {
-			v := Number(day, "end_soc")
+			v := num.FloatFrom(day, "end_soc")
 			prev = &v
 		}
 	}
 	for _, h := range hours {
-		ts := int64(Number(h, "ts"))
+		ts := int64(num.FloatFrom(h, "ts"))
 		if ts <= 0 {
 			continue
 		}
@@ -303,18 +304,18 @@ func SummarizeDays(hours []Row, start *float64, offset int) []Row {
 		}
 		d := 1.0
 		if h["duration_h"] != nil {
-			d = clamp(Number(h, "duration_h"), 0, 1)
+			d = clamp(num.FloatFrom(h, "duration_h"), 0, 1)
 		}
-		day["solar_wh"] = Number(day, "solar_wh") + Number(h, "solar_w")*d
-		day["load_wh"] = Number(day, "load_wh") + Number(h, "load_w")*d
-		day["peak_solar_w"] = math.Max(Number(day, "peak_solar_w"), Number(h, "solar_w"))
+		day["solar_wh"] = num.FloatFrom(day, "solar_wh") + num.FloatFrom(h, "solar_w")*d
+		day["load_wh"] = num.FloatFrom(day, "load_wh") + num.FloatFrom(h, "load_w")*d
+		day["peak_solar_w"] = math.Max(num.FloatFrom(day, "peak_solar_w"), num.FloatFrom(h, "solar_w"))
 		v := h["predicted_soc"]
 		if v == nil {
 			v = h["soc_pct"]
 		}
 		if v != nil {
-			s := Number(map[string]any{"v": v}, "v")
-			if day["min_soc"] == nil || s < Number(day, "min_soc") {
+			s := num.FloatFrom(map[string]any{"v": v}, "v")
+			if day["min_soc"] == nil || s < num.FloatFrom(day, "min_soc") {
 				day["min_soc"] = s
 			}
 			day["end_soc"] = s

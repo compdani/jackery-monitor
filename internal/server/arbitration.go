@@ -28,11 +28,10 @@ func (g governedSwitch) SetPower(ctx context.Context, host string, on bool) erro
 		return err
 	}
 	if g.owner != "rescue" {
-		raw, err := g.s.Store.Get("settings", "rescue_state")
-		if err != nil && !isMissing(err) {
+		by, _, _, err := deviceSettings(g.s.Store, "rescue_state")
+		if err != nil {
 			return err
 		}
-		by, _ := raw["by_device"].(map[string]any)
 		for _, v := range by {
 			st, _ := v.(map[string]any)
 			if st["fired"] == true && sameHost(str(st, "kasa_host"), host) {

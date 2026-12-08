@@ -13,13 +13,11 @@ const config = {
       strict: true,
     }),
     // Root-relative /_app/* URLs (not path-relative) so the SPA shell works
-    // when FastAPI serves the same index.html for /energy, /settings, etc.
-    // server.py mounts web/next/_app at /_app.
+    // when the Go server serves the same index.html for /energy, /settings, etc.
     paths: {
       relative: false,
     },
     prerender: {
-      // app.html links to FastAPI-only paths (/manifest.webmanifest, /static/…).
       handleHttpError: 'warn',
     },
     alias: {

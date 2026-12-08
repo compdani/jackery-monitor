@@ -1,6 +1,7 @@
 package forecast
 
 import (
+	"github.com/compdani/jackery-monitor/internal/num"
 	"math"
 	"sort"
 	"time"
@@ -9,13 +10,13 @@ import (
 func FitMaxCharge(history, weather []Row, offset int, minInput float64, minSamples int, percentile float64) (*float64, int) {
 	ghi := map[int64]float64{}
 	for _, w := range weather {
-		ts := int64(Number(w, "ts"))
-		ghi[ts/3600*3600] = Number(w, "ghi_w_m2")
+		ts := int64(num.FloatFrom(w, "ts"))
+		ghi[ts/3600*3600] = num.FloatFrom(w, "ghi_w_m2")
 	}
 	var candidates []float64
 	for _, r := range history {
-		input, ac, solar := Number(r, "input_w"), Number(r, "ac_input_w"), Number(r, "solar_w")
-		ts := int64(Number(r, "ts"))
+		input, ac, solar := num.FloatFrom(r, "input_w"), num.FloatFrom(r, "ac_input_w"), num.FloatFrom(r, "solar_w")
+		ts := int64(num.FloatFrom(r, "ts"))
 		if ac >= minInput && solar < minInput {
 			candidates = append(candidates, ac)
 		} else if input >= minInput && ts > 0 {
@@ -52,7 +53,7 @@ func SummarizeEVDivert(hours []Row, car, floor float64, offset int) Row {
 	totalHours, totalWH := 0.0, 0.0
 	sessions := 0
 	for _, h := range hours {
-		ts := int64(Number(h, "ts"))
+		ts := int64(num.FloatFrom(h, "ts"))
 		if ts <= 0 {
 			continue
 		}
@@ -60,7 +61,7 @@ func SummarizeEVDivert(hours []Row, car, floor float64, offset int) Row {
 		duration := 1.0
 		if h["duration_h"] != nil {
 			start -= 3600
-			duration = clamp(Number(h, "duration_h"), 0, 1)
+			duration = clamp(num.FloatFrom(h, "duration_h"), 0, 1)
 		}
 		date := time.Unix(start+int64(offset), 0).UTC().Format("2006-01-02")
 		day := days[date]
@@ -72,18 +73,18 @@ func SummarizeEVDivert(hours []Row, car, floor float64, offset int) Row {
 		if soc == nil {
 			soc = h["soc_pct"]
 		}
-		ok := Number(h, "solar_w")-Number(h, "load_w") >= car && (soc == nil || Number(map[string]any{"soc": soc}, "soc") >= floor)
+		ok := num.FloatFrom(h, "solar_w")-num.FloatFrom(h, "load_w") >= car && (soc == nil || num.FloatFrom(map[string]any{"soc": soc}, "soc") >= floor)
 		if ok {
 			if !inSession {
 				inSession = true
 				sessions++
-				day["sessions"] = int(Number(day, "sessions")) + 1
+				day["sessions"] = int(num.FloatFrom(day, "sessions")) + 1
 			}
 			totalHours += duration
-			day["hours"] = Number(day, "hours") + duration
+			day["hours"] = num.FloatFrom(day, "hours") + duration
 			wh := car * duration
 			totalWH += wh
-			day["divertable_wh"] = Number(day, "divertable_wh") + wh
+			day["divertable_wh"] = num.FloatFrom(day, "divertable_wh") + wh
 		} else {
 			inSession = false
 		}
@@ -96,8 +97,8 @@ func SummarizeEVDivert(hours []Row, car, floor float64, offset int) Row {
 	rows := []Row{}
 	for _, k := range keys {
 		day := days[k]
-		day["hours"] = round(Number(day, "hours"), 2)
-		day["divertable_wh"] = round(Number(day, "divertable_wh"), 1)
+		day["hours"] = round(num.FloatFrom(day, "hours"), 2)
+		day["divertable_wh"] = round(num.FloatFrom(day, "divertable_wh"), 1)
 		rows = append(rows, day)
 	}
 	out["car_load_w"] = round(car, 1)
@@ -111,7 +112,7 @@ func SummarizeEVDivert(hours []Row, car, floor float64, offset int) Row {
 func BucketAccuracy(samples []map[string]any) map[string]Row {
 	out := map[string]Row{}
 	for _, s := range samples {
-		h := Number(s, "lead_time_h")
+		h := num.FloatFrom(s, "lead_time_h")
 		bucket := ">72h"
 		if h <= 6 {
 			bucket = "≤6h"
@@ -125,14 +126,14 @@ func BucketAccuracy(samples []map[string]any) map[string]Row {
 			b = Row{"n": 0, "sum_err": 0.0, "sum_signed": 0.0}
 			out[bucket] = b
 		}
-		b["n"] = int(Number(b, "n")) + 1
-		b["sum_err"] = Number(b, "sum_err") + Number(s, "error")
-		b["sum_signed"] = Number(b, "sum_signed") + Number(s, "predicted_soc") - Number(s, "actual_soc")
+		b["n"] = int(num.FloatFrom(b, "n")) + 1
+		b["sum_err"] = num.FloatFrom(b, "sum_err") + num.FloatFrom(s, "error")
+		b["sum_signed"] = num.FloatFrom(b, "sum_signed") + num.FloatFrom(s, "predicted_soc") - num.FloatFrom(s, "actual_soc")
 	}
 	for _, b := range out {
-		n := Number(b, "n")
-		b["mae"] = round(Number(b, "sum_err")/n, 2)
-		b["bias_pp"] = round(Number(b, "sum_signed")/n, 2)
+		n := num.FloatFrom(b, "n")
+		b["mae"] = round(num.FloatFrom(b, "sum_err")/n, 2)
+		b["bias_pp"] = round(num.FloatFrom(b, "sum_signed")/n, 2)
 		delete(b, "sum_err")
 		delete(b, "sum_signed")
 	}

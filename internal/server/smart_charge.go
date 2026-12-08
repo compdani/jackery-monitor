@@ -18,23 +18,29 @@ type smartRuntime struct {
 	evaluate sync.Mutex
 }
 
+// chargeRuntime owns the smart-charge and solar-charge controllers and the
+// seams they share.
+type chargeRuntime struct {
+	// Plug and Forecast replace the Kasa plug and weather source in tests.
+	Plug     SmartPlug
+	Forecast SmartForecastSource
+	smart    smartRuntime
+	solar    smartRuntime
+	// solarStarted marks devices whose active solar plan has been recorded
+	// since startup.
+	solarStarted map[string]bool
+}
+
 func (s *Server) smartConfig(sn string) (automation.SmartSettings, error) {
-	raw, err := s.Store.Get("settings", "smart_charge")
-	if err != nil && !isMissing(err) {
-		return automation.SmartSettings{}, err
-	}
-	if by, ok := raw["by_device"].(map[string]any); ok {
-		raw, _ = by[sn].(map[string]any)
-	}
-	return automation.NormalizeSmart(raw), nil
+	return smartCharge.config(s, sn)
 }
 
 // runSmart persists intent before issuing any command, then commits the result
 // and audit atomically. An unresolved intent prevents subsequent commands after
 // restart: the plug's actual state must be reconciled by the future supervisor.
 func (s *Server) runSmart(ctx context.Context, sn string, cfg automation.SmartSettings, plan automation.ChargePlan, sw automation.Switch) error {
-	s.smart.mu.Lock()
-	defer s.smart.mu.Unlock()
+	s.charge.smart.mu.Lock()
+	defer s.charge.smart.mu.Unlock()
 	key := "smart_charge_state:" + sn
 	raw, err := s.Store.Get("settings", key)
 	if err != nil && !isMissing(err) {
@@ -81,30 +87,18 @@ func (s *Server) smartChargeRoutes(w http.ResponseWriter, r *http.Request, b map
 	}
 	sn := r.URL.Query().Get("device_sn")
 	if sn == "" {
-		device, _ := s.status(r)["device"].(map[string]any)
-		sn = str(device, "device_sn")
+		sn = s.viewedSerial(r)
 	}
-	s.smart.mu.Lock()
-	defer s.smart.mu.Unlock()
+	s.charge.smart.mu.Lock()
+	defer s.charge.smart.mu.Unlock()
 	if r.Method == "POST" {
 		if sn == "" {
 			fail(w, 400, "no active device — pass device_sn explicitly")
 			return true
 		}
-		raw, err := s.Store.Get("settings", "smart_charge")
-		if err != nil && !isMissing(err) {
-			storageError(w, err)
-			return true
-		}
-		by, _ := raw["by_device"].(map[string]any)
-		if by == nil {
-			by = map[string]any{}
-			if len(raw) > 0 {
-				by["__legacy__"] = raw
-			}
-		}
-		by[sn] = automation.NormalizeSmart(b)
-		if err = s.Store.Put("settings", "smart_charge", "", map[string]any{"by_device": by}); err != nil {
+		if err := smartCharge.saveConfig(s, sn, func(map[string]any) (automation.SmartSettings, error) {
+			return automation.NormalizeSmart(b), nil
+		}); err != nil {
 			storageError(w, err)
 			return true
 		}

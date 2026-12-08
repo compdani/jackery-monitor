@@ -2,29 +2,16 @@
 package forecast
 
 import (
-	"encoding/json"
 	"math"
 	"sort"
 	"strconv"
 	"time"
+
+	"github.com/compdani/jackery-monitor/internal/num"
 )
 
 type Row map[string]any
 
-func Number(r map[string]any, key string) float64 {
-	switch v := r[key].(type) {
-	case float64:
-		return v
-	case int:
-		return float64(v)
-	case int64:
-		return float64(v)
-	case json.Number:
-		n, _ := v.Float64()
-		return n
-	}
-	return 0
-}
 func clamp(v, a, b float64) float64 { return math.Max(a, math.Min(b, v)) }
 func round(v float64, n int) float64 {
 	s := strconv.FormatFloat(v, 'f', n, 64)
@@ -34,7 +21,7 @@ func round(v float64, n int) float64 {
 func RowSOC(r Row) *float64 {
 	for _, k := range []string{"system_soc", "battery_pct"} {
 		if r[k] != nil {
-			v := Number(r, k)
+			v := num.FloatFrom(r, k)
 			return &v
 		}
 	}
@@ -61,10 +48,10 @@ func SimulateSOC(start, capacity float64, hours []Row, o Options) []Row {
 		if r["duration_h"] == nil {
 			return 1
 		}
-		return clamp(Number(r, "duration_h"), 0, 1)
+		return clamp(num.FloatFrom(r, "duration_h"), 0, 1)
 	}
 	for i, h := range hours {
-		net := Number(h, "solar_w") - Number(h, "load_w")
+		net := num.FloatFrom(h, "solar_w") - num.FloatFrom(h, "load_w")
 		if net > 0 {
 			net *= eff
 		}
@@ -77,7 +64,7 @@ func SimulateSOC(start, capacity float64, hours []Row, o Options) []Row {
 	soc := clamp(start, 0, 100)
 	out := make([]Row, 0, n)
 	for i, h := range hours {
-		sol, load, d := Number(h, "solar_w"), Number(h, "load_w"), duration(h)
+		sol, load, d := num.FloatFrom(h, "solar_w"), num.FloatFrom(h, "load_w"), duration(h)
 		extra := 0.0
 		if o.ExtraLoadW > 0 {
 			if o.ExtraFloor == nil {
@@ -121,7 +108,7 @@ func FitSolarCoefficient(energy, weather []Row) (float64, int) {
 	detected := false
 	var refNow int64
 	for _, r := range energy {
-		ts := int64(Number(r, "ts"))
+		ts := int64(num.FloatFrom(r, "ts"))
 		if ts <= 0 {
 			continue
 		}
@@ -129,7 +116,7 @@ func FitSolarCoefficient(energy, weather []Row) (float64, int) {
 		if h > refNow {
 			refNow = h
 		}
-		s := Number(r, "solar_w")
+		s := num.FloatFrom(r, "solar_w")
 		if s > solar[h] {
 			solar[h] = s
 		}
@@ -142,7 +129,7 @@ func FitSolarCoefficient(energy, weather []Row) (float64, int) {
 				soc[h] = *v
 			}
 		}
-		if Number(r, "ac_input_w") > 50 {
+		if num.FloatFrom(r, "ac_input_w") > 50 {
 			ac[h] = true
 		}
 	}
@@ -155,8 +142,8 @@ func FitSolarCoefficient(energy, weather []Row) (float64, int) {
 	}
 	var head, clear, headBroad, broad []pair
 	for _, w := range weather {
-		h := int64(Number(w, "ts"))/3600*3600 - 3600
-		ghi := Number(w, "ghi_w_m2")
+		h := int64(num.FloatFrom(w, "ts"))/3600*3600 - 3600
+		ghi := num.FloatFrom(w, "ghi_w_m2")
 		sol := solar[h]
 		if ghi <= 50 || sol <= 0 {
 			continue
@@ -170,7 +157,7 @@ func FitSolarCoefficient(energy, weather []Row) (float64, int) {
 		}
 		// 300 W/m² captures winter clear-sky midday at mid/high latitudes where
 		// peak horizontal GHI drops well below the summer 700 W/m² threshold.
-		if ghi >= 300 && Number(w, "cloud_cover_pct") <= 30 {
+		if ghi >= 300 && num.FloatFrom(w, "cloud_cover_pct") <= 30 {
 			clear = append(clear, p)
 			if hasHeadroom {
 				head = append(head, p)
@@ -255,7 +242,7 @@ func FitDiurnalShape(energy, weather []Row, k float64, offset int) map[int]float
 	ac := map[int64]bool{}
 	var refNow int64
 	for _, r := range energy {
-		ts := int64(Number(r, "ts"))
+		ts := int64(num.FloatFrom(r, "ts"))
 		if ts <= 0 || !hasShadeCoverage(r) {
 			continue
 		}
@@ -264,14 +251,14 @@ func FitDiurnalShape(energy, weather []Row, k float64, offset int) map[int]float
 		if h > refNow {
 			refNow = h
 		}
-		byHour[h] = math.Max(byHour[h], Number(r, "solar_w"))
+		byHour[h] = math.Max(byHour[h], num.FloatFrom(r, "solar_w"))
 		if v := RowSOC(r); v != nil {
 			if !hasSOC[h] || *v < soc[h] {
 				soc[h] = *v
 				hasSOC[h] = true
 			}
 		}
-		if Number(r, "ac_input_w") > 50 {
+		if num.FloatFrom(r, "ac_input_w") > 50 {
 			ac[h] = true
 		}
 	}
@@ -279,8 +266,8 @@ func FitDiurnalShape(energy, weather []Row, k float64, offset int) map[int]float
 	weights := map[int][]float64{}
 	wSum := map[int]float64{}
 	for _, w := range weather {
-		ts := int64(Number(w, "ts"))/3600*3600 - 3600
-		ghi := Number(w, "ghi_w_m2")
+		ts := int64(num.FloatFrom(w, "ts"))/3600*3600 - 3600
+		ghi := num.FloatFrom(w, "ghi_w_m2")
 		if ghi <= 50 || !hasEnergy[ts] {
 			continue
 		}

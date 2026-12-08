@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	numutil "github.com/compdani/jackery-monitor/internal/num"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"math"
@@ -95,17 +96,17 @@ func (s *Store) Put(collection, key, device string, p map[string]any) error {
 				if prev, err := tx.rawEnergyNeighbor(device, ts, true); err != nil {
 					return err
 				} else if prev != nil {
-					since = math.Min(since, num(prev["ts"]))
+					since = math.Min(since, numutil.FloatFrom(prev, "ts"))
 				}
 				if next, err := tx.rawEnergyNeighbor(device, ts, false); err != nil {
 					return err
 				} else if next != nil {
-					until = math.Max(until, num(next["ts"])+60)
+					until = math.Max(until, numutil.FloatFrom(next, "ts")+60)
 				}
 			}
 			if dirty != nil {
-				since = math.Min(since, num(dirty["since"]))
-				until = math.Max(until, num(dirty["until"]))
+				since = math.Min(since, numutil.FloatFrom(dirty, "since"))
+				until = math.Max(until, numutil.FloatFrom(dirty, "until"))
 			}
 			return tx.Put("settings", key, device, map[string]any{"since": since, "until": until})
 		}

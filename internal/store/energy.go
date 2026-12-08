@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	numutil "github.com/compdani/jackery-monitor/internal/num"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"math"
@@ -46,7 +47,7 @@ func (s *Store) energyMinutesRange(sn string, since, until float64) ([]map[strin
 			rows = append(rows, neighbor)
 		}
 	}
-	sort.SliceStable(rows, func(i, j int) bool { return num(rows[i]["ts"]) < num(rows[j]["ts"]) })
+	sort.SliceStable(rows, func(i, j int) bool { return numutil.FloatFrom(rows[i], "ts") < numutil.FloatFrom(rows[j], "ts") })
 	buckets := map[int64]map[string]any{}
 	raw := []map[string]any{}
 	portal := []map[string]any{}
@@ -56,9 +57,9 @@ func (s *Store) energyMinutesRange(sn string, since, until float64) ([]map[strin
 			continue
 		}
 		if r["bucket"] != nil || r["_energy_kind"] == "aggregate" {
-			b := int64(num(r["bucket"]))
+			b := int64(numutil.FloatFrom(r, "bucket"))
 			if r["bucket"] == nil {
-				b = int64(num(r["ts"])) / 60 * 60
+				b = int64(numutil.FloatFrom(r, "ts")) / 60 * 60
 			}
 			if r["solar_coverage_s"] == nil && (r["last_solar_w"] != nil || r["solar_wh"] != nil) {
 				r["solar_coverage_s"] = 60.0
@@ -84,7 +85,7 @@ func (s *Store) energyMinutesRange(sn string, since, until float64) ([]map[strin
 		return row
 	}
 	for i, r := range raw {
-		b := int64(num(r["ts"])) / 60 * 60
+		b := int64(numutil.FloatFrom(r, "ts")) / 60 * 60
 		if !imported[b] {
 			row := ensure(b)
 			for dst, src := range map[string]string{"last_input_w": "input_power_w", "last_output_w": "output_power_w", "last_solar_w": "solar_input_w", "last_ac_input_w": "ac_input_w", "last_battery_pct": "battery_percent", "system_soc": "system_soc"} {
@@ -92,13 +93,13 @@ func (s *Store) energyMinutesRange(sn string, since, until float64) ([]map[strin
 					row[dst] = r[src]
 				}
 			}
-			row["sample_count"] = num(row["sample_count"]) + 1
+			row["sample_count"] = numutil.FloatFrom(row, "sample_count") + 1
 		}
 		if i == 0 {
 			continue
 		}
 		prev := raw[i-1]
-		from, to := num(prev["ts"]), num(r["ts"])
+		from, to := numutil.FloatFrom(prev, "ts"), numutil.FloatFrom(r, "ts")
 		dt := to - from
 		// Cloud polling explicitly supplies its expected gap. Other sources
 		// retain the short outage cutoff rather than bridging long outages.
@@ -108,7 +109,7 @@ func (s *Store) energyMinutesRange(sn string, since, until float64) ([]map[strin
 		if strings.HasPrefix(sn, "siseli:") {
 			baseGap = 480
 		}
-		maxGap := math.Min(MaxEnergyGapSeconds, math.Max(baseGap, math.Max(num(prev["energy_max_gap_s"]), num(r["energy_max_gap_s"]))))
+		maxGap := math.Min(MaxEnergyGapSeconds, math.Max(baseGap, math.Max(numutil.FloatFrom(prev, "energy_max_gap_s"), numutil.FloatFrom(r, "energy_max_gap_s"))))
 		if dt <= 0 || dt > maxGap {
 			continue
 		}
@@ -122,23 +123,23 @@ func (s *Store) energyMinutesRange(sn string, since, until float64) ([]map[strin
 			if !imported[minute] {
 				row := ensure(minute)
 				if (prev["solar_input_w"] != nil || prev["solar_w"] != nil) && (r["solar_input_w"] != nil || r["solar_w"] != nil) {
-					row["solar_coverage_s"] = num(row["solar_coverage_s"]) + end - cursor
+					row["solar_coverage_s"] = numutil.FloatFrom(row, "solar_coverage_s") + end - cursor
 				}
 				for dst, src := range map[string]string{"input_wh": "input_power_w", "output_wh": "output_power_w", "solar_wh": "solar_input_w", "ac_input_wh": "ac_input_w", "solar_charge_diverted_wh": "solar_charge_diverted_w"} {
-					av, zv := num(prev[src]), num(r[src])
+					av, zv := numutil.FloatFrom(prev, src), numutil.FloatFrom(r, src)
 					if src == "solar_input_w" {
 						if prev[src] == nil {
-							av = num(prev["solar_w"])
+							av = numutil.FloatFrom(prev, "solar_w")
 						}
 						if r[src] == nil {
-							zv = num(r["solar_w"])
+							zv = numutil.FloatFrom(r, "solar_w")
 						}
 					}
 					left := av + (zv-av)*(cursor-from)/dt
 					right := av + (zv-av)*(end-from)/dt
-					row[dst] = num(row[dst]) + math.Max(0, (left+right)/2)*(end-cursor)/3600
+					row[dst] = numutil.FloatFrom(row, dst) + math.Max(0, (left+right)/2)*(end-cursor)/3600
 				}
-				row["solar_charge_diverted_wh"] = math.Min(num(row["solar_charge_diverted_wh"]), num(row["output_wh"]))
+				row["solar_charge_diverted_wh"] = math.Min(numutil.FloatFrom(row, "solar_charge_diverted_wh"), numutil.FloatFrom(row, "output_wh"))
 			}
 			cursor = end
 		}
@@ -147,8 +148,8 @@ func (s *Store) energyMinutesRange(sn string, since, until float64) ([]map[strin
 	// battery charging, consumption and SOC independent. Split uniformly for
 	// chart resolution; the interval total remains the portal's exact value.
 	for _, p := range portal {
-		start := int64(num(p["ts"]))
-		seconds := int64(num(p["interval_s"]))
+		start := int64(numutil.FloatFrom(p, "ts"))
+		seconds := int64(numutil.FloatFrom(p, "interval_s"))
 		if seconds != 1800 {
 			continue
 		}
@@ -158,7 +159,7 @@ func (s *Store) energyMinutesRange(sn string, since, until float64) ([]map[strin
 				row = map[string]any{"ts": float64(b), "bucket": float64(b), "sample_count": 0.0}
 				buckets[b] = row
 			}
-			row["solar_wh"] = num(p["solar_wh"]) / 30
+			row["solar_wh"] = numutil.FloatFrom(p, "solar_wh") / 30
 			row["solar_coverage_s"] = 60.0
 			row["solar_energy_source"] = "siseli_portal"
 		}
@@ -169,7 +170,7 @@ func (s *Store) energyMinutesRange(sn string, since, until float64) ([]map[strin
 			out = append(out, row)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return num(out[i]["ts"]) < num(out[j]["ts"]) })
+	sort.Slice(out, func(i, j int) bool { return numutil.FloatFrom(out[i], "ts") < numutil.FloatFrom(out[j], "ts") })
 	return out, nil
 }
 func (s *Store) CorrectOutput(sn string, start, end, power float64) (map[string]any, error) {
@@ -187,7 +188,7 @@ func (s *Store) CorrectOutput(sn string, start, end, power float64) (map[string]
 		}
 		byBucket := map[float64]map[string]any{}
 		for _, r := range minutes {
-			byBucket[num(r["ts"])] = r
+			byBucket[numutil.FloatFrom(r, "ts")] = r
 		}
 		for b := first; b < end; b += 60 {
 			row := byBucket[b]
@@ -199,7 +200,7 @@ func (s *Store) CorrectOutput(sn string, start, end, power float64) (map[string]
 			row["device_sn"] = sn
 			row["output_wh"] = power / 60
 			row["last_output_w"] = math.RoundToEven(power)
-			row["solar_coverage_s"] = num(row["solar_coverage_s"])
+			row["solar_coverage_s"] = numutil.FloatFrom(row, "solar_coverage_s")
 			row["_corrected_output"] = true
 			row["_energy_kind"] = "aggregate"
 			if err := tx.Put("samples", SampleKey(sn, b), sn, row); err != nil {
@@ -218,7 +219,7 @@ func (s *Store) CorrectOutput(sn string, start, end, power float64) (map[string]
 func EnergyHistory(minutes []map[string]any, since float64, bucket int) []map[string]any {
 	groups := map[int64][]map[string]any{}
 	for _, r := range minutes {
-		ts := num(r["ts"])
+		ts := numutil.FloatFrom(r, "ts")
 		if ts < since {
 			continue
 		}
@@ -230,13 +231,13 @@ func EnergyHistory(minutes []map[string]any, since float64, bucket int) []map[st
 		p := map[string]any{"ts": float64(b)}
 		coverage := 0.0
 		for _, row := range rows {
-			coverage += num(row["solar_coverage_s"])
+			coverage += numutil.FloatFrom(row, "solar_coverage_s")
 		}
 		p["solar_coverage_s"] = coverage
 		for _, f := range energyFields {
 			v := 0.0
 			for _, r := range rows {
-				v += num(r[f])
+				v += numutil.FloatFrom(r, f)
 			}
 			p[f] = v
 		}
@@ -244,7 +245,7 @@ func EnergyHistory(minutes []map[string]any, since float64, bucket int) []map[st
 			sum, n := 0.0, 0
 			for _, r := range rows {
 				if r[src] != nil {
-					sum += num(r[src])
+					sum += numutil.FloatFrom(r, src)
 					n++
 				}
 			}
@@ -255,10 +256,10 @@ func EnergyHistory(minutes []map[string]any, since float64, bucket int) []map[st
 				p[dst] = 0.0
 			}
 		}
-		p["solar_w"] = math.Max(num(p["solar_w"]), num(p["solar_wh"])*3600/float64(bucket))
+		p["solar_w"] = math.Max(numutil.FloatFrom(p, "solar_w"), numutil.FloatFrom(p, "solar_wh")*3600/float64(bucket))
 		out = append(out, p)
 	}
-	sort.Slice(out, func(i, j int) bool { return num(out[i]["ts"]) < num(out[j]["ts"]) })
+	sort.Slice(out, func(i, j int) bool { return numutil.FloatFrom(out[i], "ts") < numutil.FloatFrom(out[j], "ts") })
 	return out
 }
 func EnergyTotals(minutes []map[string]any, now float64, offset int) map[string]any {
@@ -269,8 +270,8 @@ func EnergyTotals(minutes []map[string]any, now float64, offset int) map[string]
 		for _, f := range energyFields {
 			v := 0.0
 			for _, r := range minutes {
-				if num(r["ts"]) >= since {
-					v += num(r[f])
+				if numutil.FloatFrom(r, "ts") >= since {
+					v += numutil.FloatFrom(r, f)
 				}
 			}
 			totals[f] = v
@@ -285,7 +286,7 @@ func EnergyTotals(minutes []map[string]any, now float64, offset int) map[string]
 func EnergyDaily(minutes []map[string]any, offset int) []map[string]any {
 	groups := map[string][]map[string]any{}
 	for _, r := range minutes {
-		date := time.Unix(int64(num(r["ts"]))+int64(offset), 0).UTC().Format("2006-01-02")
+		date := time.Unix(int64(numutil.FloatFrom(r, "ts"))+int64(offset), 0).UTC().Format("2006-01-02")
 		groups[date] = append(groups[date], r)
 	}
 	out := []map[string]any{}
@@ -294,18 +295,18 @@ func EnergyDaily(minutes []map[string]any, offset int) []map[string]any {
 		for dst, src := range map[string]string{"solar_kwh": "solar_wh", "consumed_kwh": "output_wh", "charged_kwh": "input_wh", "grid_kwh": "ac_input_wh", "diverted_kwh": "solar_charge_diverted_wh"} {
 			v := 0.0
 			for _, p := range rows {
-				v += num(p[src])
+				v += numutil.FloatFrom(p, src)
 			}
 			r[dst] = math.RoundToEven(v/10) / 100
 		}
 		for _, p := range rows {
-			r["peak_solar_w"] = math.Max(num(r["peak_solar_w"]), num(p["last_solar_w"]))
-			r["peak_output_w"] = math.Max(num(r["peak_output_w"]), num(p["last_output_w"]))
+			r["peak_solar_w"] = math.Max(numutil.FloatFrom(r, "peak_solar_w"), numutil.FloatFrom(p, "last_solar_w"))
+			r["peak_output_w"] = math.Max(numutil.FloatFrom(r, "peak_output_w"), numutil.FloatFrom(p, "last_output_w"))
 			if v := p["last_battery_pct"]; v != nil {
-				if r["min_soc"] == nil || num(v) < num(r["min_soc"]) {
+				if r["min_soc"] == nil || numutil.FloatValue(v) < numutil.FloatFrom(r, "min_soc") {
 					r["min_soc"] = v
 				}
-				if r["max_soc"] == nil || num(v) > num(r["max_soc"]) {
+				if r["max_soc"] == nil || numutil.FloatValue(v) > numutil.FloatFrom(r, "max_soc") {
 					r["max_soc"] = v
 				}
 			}
@@ -319,7 +320,7 @@ func (s *Store) SetCapacity(sn string, capacity any) error {
 	if sn == "" {
 		return errors.New("device_sn required")
 	}
-	if capacity != nil && (num(capacity) < 500 || num(capacity) > 200000) {
+	if capacity != nil && (numutil.FloatValue(capacity) < 500 || numutil.FloatValue(capacity) > 200000) {
 		return errors.New("capacity must be null or 500..200000 Wh")
 	}
 	row, err := s.Get("devices", sn)
@@ -354,7 +355,7 @@ func (s *Store) DecorateHistorySOCMulti(sn string, groups [][]map[string]any, ma
 			if row["battery_pct"] == nil {
 				continue
 			}
-			ts := num(row["ts"])
+			ts := numutil.FloatFrom(row, "ts")
 			if ts < minTS {
 				minTS = ts
 			}
@@ -376,7 +377,7 @@ func (s *Store) DecorateHistorySOCMulti(sn string, groups [][]map[string]any, ma
 	grouped := map[float64][]any{}
 	times := []float64{}
 	for _, row := range packs {
-		ts := num(row["ts"])
+		ts := numutil.FloatFrom(row, "ts")
 		if _, ok := grouped[ts]; !ok {
 			times = append(times, ts)
 		}
@@ -390,7 +391,7 @@ func (s *Store) DecorateHistorySOCMulti(sn string, groups [][]map[string]any, ma
 			if row["battery_pct"] == nil {
 				continue
 			}
-			target := num(row["ts"])
+			target := numutil.FloatFrom(row, "ts")
 			idx := sort.SearchFloat64s(times, target)
 			nearest := -1
 			distance := math.Inf(1)
@@ -406,11 +407,11 @@ func (s *Store) DecorateHistorySOCMulti(sn string, groups [][]map[string]any, ma
 			if nearest < 0 {
 				continue
 			}
-			sum, capacity := num(row["battery_pct"])*mainCapacity, mainCapacity
+			sum, capacity := numutil.FloatFrom(row, "battery_pct")*mainCapacity, mainCapacity
 			for _, raw := range grouped[times[nearest]] {
 				pack, ok := raw.(map[string]any)
 				if ok && pack["rb"] != nil {
-					sum += num(pack["rb"]) * packCapacity
+					sum += numutil.FloatFrom(pack, "rb") * packCapacity
 					capacity += packCapacity
 				}
 			}

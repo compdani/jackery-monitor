@@ -1,0 +1,65 @@
+/* ========================================================================
+   Solar Pow Monitor — domain styles (theme tokens from src/app.css).
+   Use --pow-green / --accent-2 / --accent-3 for brand colors (shadcn owns --accent).
+   ======================================================================== */
+
+:root {
+  --radius: 14px;
+}
+
+* { box-sizing: border-box; }
+
+/* The browser-default [hidden] rule (display: none) loses to any author
+   stylesheet rule that sets display, e.g. `.field { display: flex }`. Make
+   sure `hidden` works everywhere we use it without per-class fixups. */
+[hidden] { display: none !important; }
+
+html, body {
+  margin: 0;
+  /* background/color from app.css @layer base */
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  min-height: 100vh;
+  /* When installed as a home-screen PWA on iOS the page renders edge-to-edge,
+     so respect the notch / dynamic island / home indicator. */
+  padding-top:    env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+  padding-left:   env(safe-area-inset-left);
+  padding-right:  env(safe-area-inset-right);
+}
+
+/* Subtle ambient glow — stronger in dark mode only. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 1200px 600px at 20% -10%, rgba(22, 163, 74, 0.05), transparent 60%),
+    radial-gradient(ellipse 800px 500px at 90% 0%, rgba(2, 132, 199, 0.04), transparent 60%);
+  z-index: 0;
+}
+.dark body::before {
+  background:
+    radial-gradient(ellipse 1200px 600px at 20% -10%, rgba(74,222,128,.08), transparent 60%),
+    radial-gradient(ellipse 800px 500px at 90% 0%,  rgba(56,189,248,.06), transparent 60%);
+}
+.topbar, main { position: relative; z-index: 1; }
+
+h1, h2, h3 { margin: 0; font-weight: 600; letter-spacing: -0.01em; }
+h1 { font-size: 17px; }
+h2 { font-size: 15px; }
+small { color: var(--text-dim); font-weight: 400; font-size: 12px; margin-left: 4px; }
+
+button { font-family: inherit; cursor: pointer; }
+a { color: var(--accent-2); }
+
+/* Breakpoints
+   Phone:  max-width 720px — all portrait phones and small-phone landscape
+           (e.g. iPhone SE landscape 667px). Stacks grids, wraps chrome.
+   Tablet: max-width 900px — 2-col hero/energy, 3-col forecast strip.
+   Wide:   min-width 2000px / 3000px — main max-width tiers.
+   Do not set overflow-x: hidden on body (it breaks the sticky topbar);
+   contain overflow on chrome and dense rows instead. */

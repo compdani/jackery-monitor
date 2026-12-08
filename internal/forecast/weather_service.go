@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/compdani/jackery-monitor/internal/num"
 	"io"
 	"net/http"
 	"net/url"
@@ -29,7 +30,7 @@ func (c *WeatherClient) fallback(key string, lat, lon float64) (Weather, bool) {
 	}
 	past := []Row{}
 	for _, r := range obs {
-		if Number(r, "ts") <= float64(now) {
+		if num.FloatFrom(r, "ts") <= float64(now) {
 			past = append(past, r)
 		}
 	}
@@ -37,7 +38,7 @@ func (c *WeatherClient) fallback(key string, lat, lon float64) (Weather, bool) {
 	if err == nil {
 		future := []Row{}
 		for _, r := range saved.Hourly {
-			if Number(r, "ts") > float64(now) {
+			if num.FloatFrom(r, "ts") > float64(now) {
 				future = append(future, r)
 			}
 		}
@@ -53,9 +54,9 @@ func (c *WeatherClient) fallback(key string, lat, lon float64) (Weather, bool) {
 	}
 	var ghi, cloud [24][]float64
 	for _, r := range past {
-		h := int(((int64(Number(r, "ts"))+int64(c.Offset))%86400 + 86400) % 86400 / 3600)
-		ghi[h] = append(ghi[h], Number(r, "ghi_w_m2"))
-		cloud[h] = append(cloud[h], Number(r, "cloud_cover_pct"))
+		h := int(((int64(num.FloatFrom(r, "ts"))+int64(c.Offset))%86400 + 86400) % 86400 / 3600)
+		ghi[h] = append(ghi[h], num.FloatFrom(r, "ghi_w_m2"))
+		cloud[h] = append(cloud[h], num.FloatFrom(r, "cloud_cover_pct"))
 	}
 	upper := func(v []float64) float64 {
 		if len(v) == 0 {

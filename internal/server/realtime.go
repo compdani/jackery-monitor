@@ -66,6 +66,15 @@ func (s *Server) registerRealtime() {
 		s.publishRealtime(fleetTopic, map[string]any{"kind": "fleet"})
 		return nil
 	}
+	// Device writes invalidate the cached rows status() reads every tick.
+	invalidate := func(e *core.RecordEvent) error {
+		s.live.invalidateDevices()
+		return e.Next()
+	}
+	app.OnRecordAfterCreateSuccess("devices").BindFunc(invalidate)
+	app.OnRecordAfterUpdateSuccess("devices").BindFunc(invalidate)
+	app.OnRecordAfterDeleteSuccess("devices").BindFunc(invalidate)
+	s.live.enableDeviceCache()
 	app.OnRecordAfterCreateSuccess("devices", "device_prefs").BindFunc(notify)
 	app.OnRecordAfterUpdateSuccess("devices", "device_prefs").BindFunc(notify)
 	app.OnRecordAfterDeleteSuccess("devices", "device_prefs").BindFunc(notify)

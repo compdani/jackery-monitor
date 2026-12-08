@@ -2,6 +2,7 @@ package weatherstore
 
 import (
 	"github.com/compdani/jackery-monitor/internal/forecast"
+	"github.com/compdani/jackery-monitor/internal/num"
 	"github.com/compdani/jackery-monitor/internal/store"
 	_ "github.com/compdani/jackery-monitor/migrations"
 	"github.com/pocketbase/pocketbase"
@@ -28,7 +29,7 @@ func TestPersistenceAndObservationSeparation(t *testing.T) {
 		t.Fatal(got, err)
 	}
 	obs, err := p.Observations("site", 0)
-	if err != nil || len(obs) != 1 || forecast.Number(obs[0], "ts") != 50 {
+	if err != nil || len(obs) != 1 || num.FloatFrom(obs[0], "ts") != 50 {
 		t.Fatal(obs, err)
 	}
 	obs, err = p.Observations("other", 0)

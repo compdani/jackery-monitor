@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	numutil "github.com/compdani/jackery-monitor/internal/num"
 	"math"
 	"os"
 	"path/filepath"
@@ -138,7 +139,7 @@ func NormalizeRow(d map[string]any, now float64) (Device, bool) {
 		alias = titleCase(DefaultType)
 	}
 	cap := 0
-	if f, ok := num(d["capacity_wh"]); ok {
+	if f, ok := numutil.Parse(d["capacity_wh"]); ok {
 		cap = int(f)
 	}
 	if cap <= 0 {
@@ -149,7 +150,7 @@ func NormalizeRow(d map[string]any, now float64) (Device, bool) {
 		siseli = &s
 	}
 	added := now
-	if f, ok := num(d["added"]); ok && f != 0 {
+	if f, ok := numutil.Parse(d["added"]); ok && f != 0 {
 		added = f
 	}
 	var roles []string
@@ -491,7 +492,7 @@ func LinkedFromDevices(ds []Device) []LinkedRow {
 }
 
 func asF(v any) float64 {
-	f, _ := num(v)
+	f, _ := numutil.Parse(v)
 	return f
 }
 

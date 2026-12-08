@@ -2,6 +2,7 @@ package forecast
 
 import (
 	"fmt"
+	"github.com/compdani/jackery-monitor/internal/num"
 	"math"
 	"strings"
 	"time"
@@ -86,21 +87,21 @@ type planePair struct {
 func planePairs(energy, weather []Row) []planePair {
 	byHour := map[int64]float64{}
 	for _, r := range energy {
-		ts := int64(Number(r, "ts"))
+		ts := int64(num.FloatFrom(r, "ts"))
 		if ts <= 0 {
 			continue
 		}
 		h := ts / 3600 * 3600
-		byHour[h] = max(byHour[h], Number(r, "solar_w"))
+		byHour[h] = max(byHour[h], num.FloatFrom(r, "solar_w"))
 	}
 	out := []planePair{}
 	for _, r := range weather {
-		ts := int64(Number(r, "ts"))
+		ts := int64(num.FloatFrom(r, "ts"))
 		if ts <= 0 {
 			continue
 		}
 		h := ts / 3600 * 3600
-		g := Number(r, "ghi_w_m2")
+		g := num.FloatFrom(r, "ghi_w_m2")
 		s := byHour[h]
 		if g >= 80 && s >= 50 {
 			out = append(out, planePair{h, g, s})

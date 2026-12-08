@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/compdani/jackery-monitor/internal/num"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -14,7 +15,6 @@ import (
 
 	"github.com/compdani/jackery-monitor/internal/assistant"
 	"github.com/compdani/jackery-monitor/internal/automation"
-	"github.com/compdani/jackery-monitor/internal/forecast"
 )
 
 // scriptedModel replays recorded-shape provider responses in order and keeps
@@ -53,7 +53,7 @@ func TestAssistantToolsApprovalAutopilotAndAttachments(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "")
 	token := contractToken(t, h)
 	model := &scriptedModel{}
-	s.AnthropicBaseURL = model.server(t).URL
+	s.ai.AnthropicBaseURL = model.server(t).URL
 	if err := s.Store.SaveSecret(s.Key, "anthropic", map[string]any{"api_key": "sk-ant-x"}); err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func TestAdvisorReviewApplyDismissAndSchedule(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "")
 	token := contractToken(t, h)
 	model := &scriptedModel{}
-	s.AnthropicBaseURL = model.server(t).URL
+	s.ai.AnthropicBaseURL = model.server(t).URL
 	seedHistory(t, s, "SN", time.Now().Unix())
 	if v, _ := s.runReview(t.Context(), "SN"); v["reason"] != "no_api_key" {
 		t.Fatal(v)
@@ -294,7 +294,7 @@ func TestAdvisorReviewApplyDismissAndSchedule(t *testing.T) {
 	// Scheduled reviews run once per device at the configured local hour.
 	model.replies = []string{toolUse("s3", "submit_algorithm_review", map[string]any{"summary": "x", "config_suggestions": []any{}, "anomalies": []any{}})}
 	values, _, _ := s.settingValues()
-	at := time.Unix(time.Now().Unix()/86400*86400+int64(forecast.Number(values, "advisor_trigger_hour"))*3600+60, 0)
+	at := time.Unix(time.Now().Unix()/86400*86400+int64(num.FloatFrom(values, "advisor_trigger_hour"))*3600+60, 0)
 	if n := s.advisorTick(t.Context(), at); n != 1 {
 		t.Fatal(n)
 	}

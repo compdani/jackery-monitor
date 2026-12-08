@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/compdani/jackery-monitor/internal/num"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -71,8 +72,8 @@ func newForecastFixture(t *testing.T, now int64) *forecastFixture {
 	return f
 }
 func (f *forecastFixture) install(s *Server) {
-	s.Weather = &forecast.WeatherClient{BaseURL: f.srv.URL + "/v1/forecast", GeocodeURL: f.srv.URL + "/geo", ReverseURL: f.srv.URL + "/rev"}
-	s.SolarForecast = &forecast.SolarClient{BaseURL: f.srv.URL}
+	s.forecasts.Weather = &forecast.WeatherClient{BaseURL: f.srv.URL + "/v1/forecast", GeocodeURL: f.srv.URL + "/geo", ReverseURL: f.srv.URL + "/rev"}
+	s.forecasts.SolarForecast = &forecast.SolarClient{BaseURL: f.srv.URL}
 }
 
 // seedHistory writes 72 hourly imported buckets: daytime solar charging and
@@ -335,7 +336,7 @@ func TestDeviceParamFitContracts(t *testing.T) {
 	}
 	j24, _, _ := s.fitDeviceParam(context.Background(), "FIT", "solar_coefficient", 24.0, false)
 	j14, _, _ := s.fitDeviceParam(context.Background(), "FIT", "solar_coefficient", nil, false)
-	if j14["lookback_hours"] != 336 || math.Abs(forecast.Number(j24, "value")-forecast.Number(j14, "value")) <= .2 {
+	if j14["lookback_hours"] != 336 || math.Abs(num.FloatFrom(j24, "value")-num.FloatFrom(j14, "value")) <= .2 {
 		t.Fatal(j24, j14)
 	}
 	ja, status, _ := s.fitDeviceParam(context.Background(), "FIT", "solar_coefficient", 24.0, true)
@@ -343,7 +344,7 @@ func TestDeviceParamFitContracts(t *testing.T) {
 		t.Fatal(ja)
 	}
 	stored, err := s.storedParam("FIT", "solar_coefficient")
-	if err != nil || stored["source"] != "user" || stored["note"] != "fit over last 24h" || math.Abs(forecast.Number(stored, "value")-forecast.Number(ja, "value")) > 1e-6 {
+	if err != nil || stored["source"] != "user" || stored["note"] != "fit over last 24h" || math.Abs(num.FloatFrom(stored, "value")-num.FloatFrom(ja, "value")) > 1e-6 {
 		t.Fatal(stored, err)
 	}
 	if r := s.resolveParam(context.Background(), "FIT", "solar_coefficient", 336); r["source"] != "user" {
@@ -531,7 +532,7 @@ func TestInvalidatedForecastCannotEvictReplacement(t *testing.T) {
 	oldCtx, cancelOld := context.WithCancel(ctx)
 	defer cancelOld()
 	started := make(chan struct{}, 2)
-	s.SmartForecast = testWeatherFunc(func(ctx context.Context, _ string, _ int64) ([]forecast.Row, error) {
+	s.charge.Forecast = testWeatherFunc(func(ctx context.Context, _ string, _ int64) ([]forecast.Row, error) {
 		started <- struct{}{}
 		<-ctx.Done()
 		return nil, ctx.Err()
@@ -592,7 +593,7 @@ func TestForecastPreviewReturnsWhileSolarProviderIsBlocked(t *testing.T) {
 		}
 	}))
 	defer solarServer.Close()
-	s.SolarForecast.BaseURL = solarServer.URL
+	s.forecasts.SolarForecast.BaseURL = solarServer.URL
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	full := make(chan map[string]any, 1)

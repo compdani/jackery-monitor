@@ -2,6 +2,7 @@ package server
 
 import (
 	"github.com/compdani/jackery-monitor/internal/forecast"
+	"github.com/compdani/jackery-monitor/internal/num"
 	"github.com/compdani/jackery-monitor/internal/store"
 	"net/http"
 	"os"
@@ -14,8 +15,7 @@ func (s *Server) predictionRoutes(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	sn := r.URL.Query().Get("device_sn")
-	status := s.status(r)
-	device, _ := status["device"].(map[string]any)
+	device := s.viewedDevice(r)
 	if sn == "" {
 		sn = str(device, "device_sn")
 	}
@@ -54,13 +54,13 @@ func (s *Server) predictionRoutes(w http.ResponseWriter, r *http.Request) bool {
 	rows := []map[string]any{}
 	if sn != "" {
 		// Resolve the selected device's catalog hints; an explicitly requested
-		// cached device carries its own metadata, independent of bridge selection.
+		// cached device carries its own metadata, independent of the active cloud selection.
 		if str(device, "device_sn") != sn {
 			if cached, e := s.Store.Get("devices", sn); e == nil {
 				device, _ = cached["device"].(map[string]any)
 			}
 		}
-		model := int(forecast.Number(device, "model_code"))
+		model := int(num.FloatFrom(device, "model_code"))
 		main, pack := forecast.BatteryCapacity(model), forecast.ExpansionCapacity(model)
 		var e error
 		rows, e = s.Store.PredictionAccuracy(sn, store.AccuracyOptions{Now: time.Now().Unix(), MainCapacity: main, PackCapacity: pack})
@@ -71,7 +71,7 @@ func (s *Server) predictionRoutes(w http.ResponseWriter, r *http.Request) bool {
 	}
 	post := []map[string]any{}
 	for _, row := range rows {
-		if forecast.Number(row, "made_at") >= float64(cutoff) {
+		if num.FloatFrom(row, "made_at") >= float64(cutoff) {
 			post = append(post, row)
 		}
 	}

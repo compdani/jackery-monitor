@@ -6,7 +6,7 @@
   import AssistantPanel from '../components/assistant/AssistantPanel.svelte';
   import { probeAuthGate, me } from '$lib/auth';
   import { setUnauthorizedHandler } from '$lib/api';
-  import { realtimeConnected } from '../../../web/realtime.js';
+  import { realtimeConnected } from '$lib/realtimeTransport.js';
   import { connectRealtime } from '$lib/realtime';
   import { live } from '$lib/stores/live.svelte';
   import { assistant } from '$lib/stores/assistant.svelte';
@@ -115,12 +115,6 @@
       const target = hash === 'live' ? '/' : `/${hash}`;
       history.replaceState(null, '', location.pathname + location.search);
       void goto(target, { replaceState: true });
-    }
-
-    if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch((e) => {
-        console.warn('SW register failed:', e);
-      });
     }
 
     void (async () => {

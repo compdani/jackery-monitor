@@ -6,24 +6,17 @@ import (
 	"fmt"
 	"github.com/compdani/jackery-monitor/internal/automation"
 	"github.com/compdani/jackery-monitor/internal/forecast"
+	"github.com/compdani/jackery-monitor/internal/num"
 	"github.com/compdani/jackery-monitor/internal/store"
 	"github.com/pocketbase/pocketbase/core"
 	"math"
 	"net/http"
-	"sort"
 	"strconv"
 	"time"
 )
 
-func (s *Server) solarConfig(sn string) (map[string]any, error) {
-	raw, e := s.Store.Get("settings", "solar_charge")
-	if e != nil && !isMissing(e) {
-		return nil, e
-	}
-	if by, ok := raw["by_device"].(map[string]any); ok {
-		raw, _ = by[sn].(map[string]any)
-	}
-	return automation.NormalizeSolar(raw), nil
+func (s *Server) solarConfig(sn string) (automation.SolarSettings, error) {
+	return solarCharge.config(s, sn)
 }
 func (s *Server) solarState(sn string) (automation.SolarState, error) {
 	raw, e := s.Store.Get("settings", "solar_charge_state:"+sn)
@@ -48,14 +41,14 @@ func toSolarMap(v any) map[string]any {
 }
 
 // All solar commands and runtime transitions share one lock, including push trips.
-func (s *Server) solarCommand(ctx context.Context, sn string, c map[string]any, st *automation.SolarState, on bool, now float64, load float64) error {
+func (s *Server) solarCommand(ctx context.Context, sn string, c automation.SolarSettings, st *automation.SolarState, on bool, now float64, load float64) error {
 	st.Pending = true
 	if e := s.saveSolar(sn, *st); e != nil {
 		return e
 	}
 	call, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	e := (governedSwitch{s, "solar", s.smartPlug()}).SetPower(call, str(c, "kasa_device_host"), on)
+	e := (governedSwitch{s, "solar", s.smartPlug()}).SetPower(call, c.Host(), on)
 	if e != nil {
 		st.Error = e.Error()
 		_ = s.saveSolar(sn, *st)
@@ -70,7 +63,7 @@ func (s *Server) solarCommand(ctx context.Context, sn string, c map[string]any, 
 	st.Learned = nil
 	if on {
 		st.Baseline = &load
-		st.Verify = now + forecast.Number(c, "no_load_verify_delay_s")
+		st.Verify = now + c.NoLoadVerifyDelayS
 	} else {
 		st.Baseline = nil
 		st.Verify = 0
@@ -78,8 +71,8 @@ func (s *Server) solarCommand(ctx context.Context, sn string, c map[string]any, 
 	return nil
 }
 func (s *Server) solarTelemetry(ctx context.Context, sn string, t map[string]any, stamp float64) float64 {
-	s.solar.mu.Lock()
-	defer s.solar.mu.Unlock()
+	s.charge.solar.mu.Lock()
+	defer s.charge.solar.mu.Unlock()
 	c, e := s.solarConfig(sn)
 	if e != nil {
 		return 0
@@ -88,8 +81,8 @@ func (s *Server) solarTelemetry(ctx context.Context, sn string, t map[string]any
 	if e != nil {
 		return 0
 	}
-	load := forecast.Number(t, "output_power_w")
-	if c["mode"] == "active" && str(c, "kasa_device_host") != "" && load >= forecast.Number(c, "inverter_protect_load_w") {
+	load := num.FloatFrom(t, "output_power_w")
+	if c.Active() && c.Host() != "" && load >= c.InverterProtectLoadW {
 		st.Overload = stamp
 		// Persist every high-load observation, even when the plug is already off.
 		if e = s.saveSolar(sn, st); e != nil {
@@ -100,125 +93,179 @@ func (s *Server) solarTelemetry(ctx context.Context, sn string, t map[string]any
 			_ = s.saveSolar(sn, st)
 		}
 	}
-	return automation.SolarDivertedW(c, st, load, stamp)
+	return automation.SolarDivertedW(c.Map(), st, load, stamp)
 }
+
+// evaluateSolar plans solar diversion for sn: gather inputs, reconcile the
+// plug, project sunrise SOC, decide balance charging, apply the gates and
+// safety overrides, then (when recording) act and persist the decision.
 func (s *Server) evaluateSolar(ctx context.Context, sn string, now int64, record bool) (*automation.SolarChargePlan, error) {
-	s.solar.mu.Lock()
-	defer s.solar.mu.Unlock()
+	s.charge.solar.mu.Lock()
+	defer s.charge.solar.mu.Unlock()
 	c, e := s.solarConfig(sn)
 	if e != nil {
 		return nil, e
 	}
-	if sn == "" || c["mode"] == "off" {
+	if sn == "" || c.Mode == "off" {
 		return nil, nil
 	}
 	st, e := s.solarState(sn)
 	if e != nil {
 		return nil, e
 	}
-	h, w, cap, soc, offset, e := s.smartInputs(ctx, sn, now)
+	in, obs, h, w, offset, e := s.solarInputs(ctx, sn, c, now)
 	if e != nil {
 		return nil, e
+	}
+	host := c.Host()
+	if record && c.Active() && host != "" {
+		if e = s.reconcileSolarPlug(ctx, host, &st, now); e != nil {
+			return nil, e
+		}
+	}
+	house := obs.load
+	if st.On {
+		house = math.Max(0, obs.load-c.CarLoadW)
+	}
+	in.Household = &house
+	projectSolarSunrise(&in, c, h, w, offset, now)
+	if e = s.solarBalanceInputs(&in, &st, sn, c, obs, now); e != nil {
+		return nil, e
+	}
+	p := s.gateSolarPlan(automation.SolarPlan(in), c, &st, obs, in.SOC, sn, now, record)
+	if !record {
+		return &p, nil
+	}
+	return s.recordSolarDecision(ctx, sn, c, st, p, obs.load, now)
+}
+
+// solarObservation is the device's latest persisted telemetry used by the
+// solar controller.
+type solarObservation struct {
+	telemetry       map[string]any
+	load, solar, ac float64
+	age             float64 // seconds since the last update (1e9 when in the future)
+}
+
+// solarInputs gathers history, weather, capacity, SOC and the latest
+// telemetry into the planner input.
+func (s *Server) solarInputs(ctx context.Context, sn string, c automation.SolarSettings, now int64) (automation.SolarInput, solarObservation, []forecast.Row, []forecast.Row, int, error) {
+	var obs solarObservation
+	h, w, cap, soc, offset, e := s.smartInputs(ctx, sn, now)
+	if e != nil {
+		return automation.SolarInput{}, obs, nil, nil, 0, e
 	}
 	dev, e := s.Store.Get("devices", sn)
 	if e != nil && !isMissing(e) {
-		return nil, e
+		return automation.SolarInput{}, obs, nil, nil, 0, e
 	}
 	t, _ := dev["telemetry"].(map[string]any)
-	load, solar, ac := forecast.Number(t, "output_power_w"), forecast.Number(t, "solar_input_w"), forecast.Number(t, "ac_input_w")
-	age := float64(now) - forecast.Number(dev, "last_update_ts")
-	if age < 0 {
-		age = 1e9
+	obs.telemetry = t
+	obs.load, obs.solar, obs.ac = num.FloatFrom(t, "output_power_w"), num.FloatFrom(t, "solar_input_w"), num.FloatFrom(t, "ac_input_w")
+	obs.age = float64(now) - num.FloatFrom(dev, "last_update_ts")
+	if obs.age < 0 {
+		obs.age = 1e9
 	}
 	smart, e := s.smartConfig(sn)
 	if e != nil {
-		return nil, e
+		return automation.SolarInput{}, obs, nil, nil, 0, e
 	}
-	in := automation.SolarInput{Config: c, SOC: soc, Solar: &solar, Load: &load, ACInput: &ac, Age: age, Target: smart.Target, Capacity: &cap, Now: float64(now), Horizon: 36}
-	if record && c["mode"] == "active" && str(c, "kasa_device_host") != "" {
-		call, cancel := context.WithTimeout(ctx, 10*time.Second)
-		on, err := s.smartPlug().Power(call, str(c, "kasa_device_host"))
+	in := automation.SolarInput{Config: c.Map(), SOC: soc, Solar: &obs.solar, Load: &obs.load, ACInput: &obs.ac, Age: obs.age, Target: smart.Target, Capacity: &cap, Now: float64(now), Horizon: 36}
+	return in, obs, h, w, offset, nil
+}
+
+// reconcileSolarPlug reads the plug's relay (and power, when the plug can
+// meter) so an ambiguous earlier write is settled before another command.
+func (s *Server) reconcileSolarPlug(ctx context.Context, host string, st *automation.SolarState, now int64) error {
+	call, cancel := context.WithTimeout(ctx, 10*time.Second)
+	on, err := s.smartPlug().Power(call, host)
+	cancel()
+	if err != nil {
+		return err
+	}
+	if on != st.On {
+		st.Baseline = nil
+		st.Verify = 0
+		st.Learned = nil
+	}
+	st.On = on
+	st.Pending = false
+	if p, ok := s.smartPlug().(interface {
+		Watts(context.Context, string) (*float64, error)
+	}); ok {
+		call, cancel = context.WithTimeout(ctx, 10*time.Second)
+		v, err := p.Watts(call, host)
 		cancel()
-		if err != nil {
-			return nil, err
+		if err == nil {
+			st.Power = v
+			st.PowerTS = float64(now)
 		}
-		// Reconcile ambiguous writes against the physical relay before another command.
-		if on != st.On {
-			st.Baseline = nil
-			st.Verify = 0
-			st.Learned = nil
+	}
+	return nil
+}
+
+// projectSolarSunrise fills the hours to sunrise, the baseline and
+// with-diversion sunrise SOC, and the 36 h minimum SOC from two forecasts.
+func projectSolarSunrise(in *automation.SolarInput, c automation.SolarSettings, h, w []forecast.Row, offset int, now int64) {
+	soc := in.SOC
+	if soc == nil || len(w) == 0 {
+		return
+	}
+	cap := *in.Capacity
+	opts := forecast.BuildOptions{Now: now, Offset: offset, CarLoad: c.CarLoadW}
+	base := forecast.Build(h, w, *soc, cap, opts)
+	opts.Simulation.ExtraLoadW = c.CarLoadW
+	floor := in.Target + c.SafetyMarginPP + c.OnHysteresisPP
+	opts.Simulation.ExtraFloor = &floor
+	live := forecast.Build(h, w, *soc, cap, opts)
+	if base["ready"] != true || live["ready"] != true {
+		return
+	}
+	var b, f automation.ChargeForecast
+	_ = fromMap(base, &b)
+	_ = fromMap(live, &f)
+	if sunrise := automation.NextSunrise(b.Hours); sunrise != nil {
+		hrs := math.Max(0, float64(*sunrise-now)/3600)
+		in.Hours = &hrs
+		for _, v := range b.Hours {
+			if v.TS >= *sunrise {
+				v := v.SOC
+				in.Baseline = &v
+				break
+			}
 		}
-		st.On = on
-		st.Pending = false
-		if p, ok := s.smartPlug().(interface {
-			Watts(context.Context, string) (*float64, error)
-		}); ok {
-			call, cancel = context.WithTimeout(ctx, 10*time.Second)
-			v, err := p.Watts(call, str(c, "kasa_device_host"))
-			cancel()
-			if err == nil {
-				st.Power = v
-				st.PowerTS = float64(now)
+		for _, v := range f.Hours {
+			if v.TS >= *sunrise {
+				v := v.SOC
+				in.Predicted = &v
+				break
 			}
 		}
 	}
-	house := load
-	if st.On {
-		house = math.Max(0, load-forecast.Number(c, "car_load_w"))
-	}
-	in.Household = &house
-	if soc != nil && len(w) > 0 {
-		opts := forecast.BuildOptions{Now: now, Offset: offset, CarLoad: forecast.Number(c, "car_load_w")}
-		base := forecast.Build(h, w, *soc, cap, opts)
-		opts.Simulation.ExtraLoadW = forecast.Number(c, "car_load_w")
-		floor := in.Target + forecast.Number(c, "safety_margin_pp") + forecast.Number(c, "on_hysteresis_pp")
-		opts.Simulation.ExtraFloor = &floor
-		live := forecast.Build(h, w, *soc, cap, opts)
-		if base["ready"] == true && live["ready"] == true {
-			var b, f automation.ChargeForecast
-			_ = fromMap(base, &b)
-			_ = fromMap(live, &f)
-			sunrise := automation.NextSunrise(b.Hours)
-			if sunrise != nil {
-				hrs := math.Max(0, float64(*sunrise-now)/3600)
-				in.Hours = &hrs
-				for _, v := range b.Hours {
-					if v.TS >= *sunrise {
-						v := v.SOC
-						in.Baseline = &v
-						break
-					}
-				}
-				for _, v := range f.Hours {
-					if v.TS >= *sunrise {
-						v := v.SOC
-						in.Predicted = &v
-						break
-					}
-				}
-			}
-			for _, v := range b.Hours {
-				if v.TS <= now+36*3600 && (in.MinSOC == nil || v.SOC < *in.MinSOC) {
-					x := v.SOC
-					in.MinSOC = &x
-				}
-			}
+	for _, v := range b.Hours {
+		if v.TS <= now+36*3600 && (in.MinSOC == nil || v.SOC < *in.MinSOC) {
+			x := v.SOC
+			in.MinSOC = &x
 		}
 	}
+}
+
+// solarBalanceInputs fills days since a full charge and the pack spread,
+// and opens/closes the balance window on st.
+func (s *Server) solarBalanceInputs(in *automation.SolarInput, st *automation.SolarState, sn string, c automation.SolarSettings, obs solarObservation, now int64) error {
 	// Main-unit full-charge evidence closes the balance window independently of weighted SOC.
 	var last *float64
-	balanceHistory, balanceErr := s.Store.EnergyMinutes(sn, float64(now)-86400*math.Max(2, forecast.Number(c, "balance_every_days")+1))
-	if balanceErr != nil {
-		return nil, balanceErr
+	balanceHistory, err := s.Store.EnergyMinutes(sn, float64(now)-86400*math.Max(2, c.BalanceEveryDays+1))
+	if err != nil {
+		return err
 	}
 	for _, r := range balanceHistory {
-		if forecast.Number(r, "last_battery_pct") >= forecast.Number(c, "balance_target_main_pct") {
-			v := forecast.Number(r, "ts")
+		if num.FloatFrom(r, "last_battery_pct") >= c.BalanceTargetMainPct {
+			v := num.FloatFrom(r, "ts")
 			last = &v
 		}
 	}
-
-	if forecast.Number(t, "battery_percent") >= forecast.Number(c, "balance_target_main_pct") && age <= 90 {
+	if num.FloatFrom(obs.telemetry, "battery_percent") >= c.BalanceTargetMainPct && obs.age <= 90 {
 		v := float64(now)
 		last = &v
 	}
@@ -226,9 +273,9 @@ func (s *Server) evaluateSolar(ctx context.Context, sn string, now int64, record
 		days := (float64(now) - *last) / 86400
 		in.DaysSinceFull = &days
 	}
-	packs, e := s.Store.List("battery_packs", sn, 0, 0)
-	if e != nil {
-		return nil, e
+	packs, err := s.Store.List("battery_packs", sn, 0, 0)
+	if err != nil {
+		return err
 	}
 	if len(packs) > 0 {
 		var ps []map[string]any
@@ -236,66 +283,78 @@ func (s *Server) evaluateSolar(ctx context.Context, sn string, now int64, record
 		_ = json.Unmarshal(b, &ps)
 		in.Spread = automation.PackSOCSpread(ps)
 	}
-	interval := forecast.Number(c, "balance_every_days")
-	due := interval > 0 && (in.DaysSinceFull == nil || *in.DaysSinceFull >= interval) || automation.SpreadTriggerFired(c, in.Spread, in.DaysSinceFull)
-	if due {
-		opened, days, stalled := automation.BalanceWindowStatus(c, st.BalanceOpened, float64(now))
-		st.BalanceOpened = &opened
-		in.BalanceDue = !stalled
-		if stalled {
-			in.Stalled = &days
-		}
-	} else {
+	interval := c.BalanceEveryDays
+	due := interval > 0 && (in.DaysSinceFull == nil || *in.DaysSinceFull >= interval) || automation.SpreadTriggerFired(c.Map(), in.Spread, in.DaysSinceFull)
+	if !due {
 		st.BalanceOpened = nil
+		return nil
 	}
-	p := automation.SolarPlan(in)
+	opened, days, stalled := automation.BalanceWindowStatus(c.Map(), st.BalanceOpened, float64(now))
+	st.BalanceOpened = &opened
+	in.BalanceDue = !stalled
+	if stalled {
+		in.Stalled = &days
+	}
+	return nil
+}
+
+// gateSolarPlan applies hold time, load ceiling, inverter protection, the
+// no-load cooldown and verification, then the overrides that always win:
+// safety OFF, the startup fail-safe and smart-charge plug ownership.
+func (s *Server) gateSolarPlan(p automation.SolarChargePlan, c automation.SolarSettings, st *automation.SolarState, obs solarObservation, soc *float64, sn string, now int64, record bool) automation.SolarChargePlan {
 	before := "off"
 	if st.On {
 		before = "on"
 	}
-	p = automation.GateMinHold(p, st.Toggle, forecast.Number(c, "min_hold_s"), before, float64(now))
-	p = automation.GateLoadCeiling(p, &load, before, forecast.Number(c, "max_system_load_w"))
-	p = automation.GateInverterProtect(p, st.Overload, forecast.Number(c, "inverter_protect_cooldown_s"), float64(now))
+	load := obs.load
+	p = automation.GateMinHold(p, st.Toggle, c.MinHoldS, before, float64(now))
+	p = automation.GateLoadCeiling(p, &load, before, c.MaxSystemLoadW)
+	p = automation.GateInverterProtect(p, st.Overload, c.InverterProtectCooldownS, float64(now))
 	if p.Action == "on" && st.Cooldown > float64(now) {
 		p.Action = "skip"
 		p.Reason = "no-load cooldown active"
 	}
-	if st.On && st.Verify > 0 && float64(now) >= st.Verify && age <= 90 && st.Baseline != nil {
+	if st.On && st.Verify > 0 && float64(now) >= st.Verify && obs.age <= 90 && st.Baseline != nil {
 		delta := load - *st.Baseline
 		st.Verify = 0
-		if delta < forecast.Number(c, "no_load_threshold_w") {
+		if delta < c.NoLoadThresholdW {
 			p.Action = "off"
 			p.Reason = "no-load detected"
-			st.Cooldown = float64(now) + forecast.Number(c, "no_load_cooldown_s")
+			st.Cooldown = float64(now) + c.NoLoadCooldownS
 		} else {
 			st.Learned = &delta
 		}
 	}
 	// Safety OFF bypasses hold time; overload protection is also push-driven.
-	if age > 90 || soc == nil || ac > 50 || (soc != nil && *soc <= forecast.Number(c, "comfort_low_pct")) || load >= forecast.Number(c, "inverter_protect_load_w") {
+	if obs.age > 90 || soc == nil || obs.ac > 50 || (soc != nil && *soc <= c.ComfortLowPct) || load >= c.InverterProtectLoadW {
 		p.Action = "off"
 		p.Reason = "safety OFF: stale/missing telemetry, grid charge, SOC floor or overload"
 	}
-	if record && c["mode"] == "active" && !s.solarStarted[sn] {
+	if record && c.Active() && !s.charge.solarStarted[sn] {
 		p.Action = "off"
 		p.Reason = "startup fail-safe: force diversion OFF"
 	}
-	if s.smartOwnsHost(str(c, "kasa_device_host")) {
+	if s.smartOwnsHost(c.Host()) {
 		p.Action = "skip"
 		p.Reason = "plug owned by smart-charge"
 	}
-	if !record {
-		return &p, nil
-	}
+	return p
+}
+
+// recordSolarDecision executes an active on/off plan, then stores the
+// decision and the runtime state together. A command error is returned
+// after the decision is stored.
+func (s *Server) recordSolarDecision(ctx context.Context, sn string, c automation.SolarSettings, st automation.SolarState, p automation.SolarChargePlan, load float64, now int64) (*automation.SolarChargePlan, error) {
+	var e error
 	executed := false
-	if c["mode"] == "active" && str(c, "kasa_device_host") != "" && (p.Action == "on" || p.Action == "off") {
+	if c.Active() && c.Host() != "" && (p.Action == "on" || p.Action == "off") {
 		e = s.solarCommand(ctx, sn, c, &st, p.Action == "on", float64(now), load)
 		executed = e == nil
 		if executed {
-			if s.solarStarted == nil {
-				s.solarStarted = map[string]bool{}
+			if s.charge.solarStarted == nil {
+				s.charge.solarStarted = map[string]bool{}
 			}
-			s.solarStarted[sn] = true
+			s.charge.solarStarted[sn] = true
 		}
 	}
 	d := toSolarMap(p)
@@ -316,46 +375,15 @@ func (s *Server) evaluateSolar(ctx context.Context, sn string, now int64, record
 	}
 	return &p, e
 }
-func (s *Server) SolarChargeLoop(ctx context.Context) {
-	bo := automation.LoopBackoff{Max: 10 * time.Minute}
-	for {
-		if e := s.solarTick(ctx, time.Now().Unix()); e != nil {
-			s.Store.App.Logger().Error("solar-charge tick", "error", e)
-			bo.RecordFailure()
-		} else {
-			bo.Reset()
-		}
-		timer := time.NewTimer(bo.NextSleep(30 * time.Second))
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		case <-timer.C:
-		}
-	}
-}
+
+// SolarChargeLoop evaluates solar diversion for every configured device.
+func (s *Server) SolarChargeLoop(ctx context.Context) { solarCharge.loop(ctx, s, s.solarTick) }
+
 func (s *Server) solarTick(ctx context.Context, now int64) error {
-	raw, e := s.Store.Get("settings", "solar_charge")
-	if e != nil && !isMissing(e) {
-		return e
-	}
-	by, ok := raw["by_device"].(map[string]any)
-	if !ok {
-		s.mu.RLock()
-		d, _ := s.snapshot["device"].(map[string]any)
-		sn := str(d, "device_sn")
-		s.mu.RUnlock()
-		_, e = s.evaluateSolar(ctx, sn, now, true)
-		return e
-	}
-	for sn := range by {
-		if sn != "__legacy__" {
-			if _, err := s.evaluateSolar(ctx, sn, now, true); err != nil {
-				e = err
-			}
-		}
-	}
-	return e
+	return solarCharge.tick(s, func(sn string) error {
+		_, err := s.evaluateSolar(ctx, sn, now, true)
+		return err
+	})
 }
 func (s *Server) solarChargeRoutes(w http.ResponseWriter, r *http.Request, b map[string]any) bool {
 	path := r.URL.Path
@@ -368,8 +396,7 @@ func (s *Server) solarChargeRoutes(w http.ResponseWriter, r *http.Request, b map
 	}
 	sn := r.URL.Query().Get("device_sn")
 	if sn == "" {
-		d, _ := s.status(r)["device"].(map[string]any)
-		sn = str(d, "device_sn")
+		sn = s.viewedSerial(r)
 	}
 	if path == "/api/solar_charge/evaluate_now" {
 		p, e := s.evaluateSolar(r.Context(), sn, time.Now().Unix(), false)
@@ -380,35 +407,24 @@ func (s *Server) solarChargeRoutes(w http.ResponseWriter, r *http.Request, b map
 		}
 		return true
 	}
-	s.solar.mu.Lock()
-	defer s.solar.mu.Unlock()
+	s.charge.solar.mu.Lock()
+	defer s.charge.solar.mu.Unlock()
 	if r.Method == "POST" {
 		if sn == "" {
 			fail(w, 400, "no active device — pass device_sn explicitly")
 			return true
 		}
-		raw, e := s.Store.Get("settings", "solar_charge")
-		if e != nil && !isMissing(e) {
-			storageError(w, e)
-			return true
-		}
-		by, _ := raw["by_device"].(map[string]any)
-		if by == nil {
-			by = map[string]any{}
-			if len(raw) > 0 {
-				by["__legacy__"] = raw
+		if e := solarCharge.saveConfig(s, sn, func(map[string]any) (automation.SolarSettings, error) {
+			cur, err := s.solarConfig(sn)
+			if err != nil {
+				return automation.SolarSettings{}, err
 			}
-		}
-		old, e := s.solarConfig(sn)
-		if e != nil {
-			storageError(w, e)
-			return true
-		}
-		for k, v := range b {
-			old[k] = v
-		}
-		by[sn] = automation.NormalizeSolar(old)
-		if e = s.Store.Put("settings", "solar_charge", "", map[string]any{"by_device": by}); e != nil {
+			old := cur.Map()
+			for k, v := range b {
+				old[k] = v
+			}
+			return automation.NormalizeSolarSettings(old), nil
+		}); e != nil {
 			storageError(w, e)
 			return true
 		}
@@ -426,7 +442,7 @@ func (s *Server) solarChargeRoutes(w http.ResponseWriter, r *http.Request, b map
 		jsonOut(w, 200, map[string]any{"device_sn": serial, "config": c})
 		return true
 	}
-	rows, e := s.Store.List("automation_decisions", sn, 0, 0)
+	all, e := solarCharge.history(s, sn)
 	if e != nil {
 		storageError(w, e)
 		return true
@@ -439,14 +455,12 @@ func (s *Server) solarChargeRoutes(w http.ResponseWriter, r *http.Request, b map
 	if n, e := strconv.Atoi(r.URL.Query().Get("limit")); e == nil {
 		limit = max(1, min(n, 1000))
 	}
-	for _, d := range rows {
-		if sn != "" && (d["controller"] == "solar_charge" || d["_legacy_table"] == "solar_charge_decisions") && (path != "/api/solar_charge/history" || forecast.Number(d, "decided_at") >= float64(time.Now().Unix()-int64(hours)*3600)) {
+	// Without a device there is no solar history (not every device's).
+	for _, d := range all {
+		if sn != "" && (path != "/api/solar_charge/history" || num.FloatFrom(d, "decided_at") >= float64(time.Now().Unix()-int64(hours)*3600)) {
 			history = append(history, d)
 		}
 	}
-	sort.Slice(history, func(i, j int) bool {
-		return forecast.Number(history[i], "decided_at") > forecast.Number(history[j], "decided_at")
-	})
 	if path == "/api/solar_charge/history" {
 		jsonOut(w, 200, map[string]any{"device_sn": serial, "decisions": history[:min(limit, len(history))]})
 		return true
@@ -457,7 +471,7 @@ func (s *Server) solarChargeRoutes(w http.ResponseWriter, r *http.Request, b map
 		return true
 	}
 	loc, _ := s.Store.Secret(s.Key, "location")
-	offset := int64(forecast.Number(loc, "utc_offset_seconds"))
+	offset := int64(num.FloatFrom(loc, "utc_offset_seconds"))
 	now := time.Now().Unix()
 	start := (now+offset)/86400*86400 - offset
 	minutes, e := s.Store.EnergyMinutes(sn, float64(start))
@@ -467,7 +481,7 @@ func (s *Server) solarChargeRoutes(w http.ResponseWriter, r *http.Request, b map
 	}
 	wh := 0.0
 	for _, m := range minutes {
-		wh += forecast.Number(m, "solar_charge_diverted_wh")
+		wh += num.FloatFrom(m, "solar_charge_diverted_wh")
 	}
 	var runtime any
 	if sn != "" {
@@ -476,23 +490,6 @@ func (s *Server) solarChargeRoutes(w http.ResponseWriter, r *http.Request, b map
 	jsonOut(w, 200, map[string]any{"device_sn": serial, "config": c, "runtime": runtime, "diverted_wh_today": wh, "recent_decisions": history[:min(20, len(history))]})
 	return true
 }
-func (s *Server) solarOwnsHost(host string) bool {
-	if host == "" {
-		return false
-	}
-	raw, e := s.Store.Get("settings", "solar_charge")
-	if e != nil {
-		return false
-	}
-	by, ok := raw["by_device"].(map[string]any)
-	if !ok {
-		return raw["mode"] == "active" && sameHost(str(raw, "kasa_device_host"), host)
-	}
-	for _, v := range by {
-		m, _ := v.(map[string]any)
-		if m["mode"] == "active" && sameHost(str(m, "kasa_device_host"), host) {
-			return true
-		}
-	}
-	return false
-}
+
+// solarOwnsHost reports whether an active solar-charge config drives host.
+func (s *Server) solarOwnsHost(host string) bool { return solarCharge.ownsHost(s, host) }

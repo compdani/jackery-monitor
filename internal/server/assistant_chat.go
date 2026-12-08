@@ -8,9 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/compdani/jackery-monitor/internal/num"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -21,7 +21,6 @@ import (
 
 	"github.com/compdani/jackery-monitor/internal/assistant"
 	"github.com/compdani/jackery-monitor/internal/automation"
-	"github.com/compdani/jackery-monitor/internal/forecast"
 	"github.com/compdani/jackery-monitor/internal/store"
 	"github.com/pocketbase/pocketbase/core"
 )
@@ -106,355 +105,51 @@ func (s *Server) systemPrompt(tab string, context any) string {
 
 // patchSmart merges fields into the per-device smart-charge config.
 func (s *Server) patchSmart(sn string, patch map[string]any) (any, error) {
-	s.smart.mu.Lock()
-	defer s.smart.mu.Unlock()
-	raw, err := s.Store.Get("settings", "smart_charge")
-	if err != nil && !isMissing(err) {
-		return nil, err
-	}
-	by, _ := raw["by_device"].(map[string]any)
-	if by == nil {
-		by = map[string]any{}
-		if len(raw) > 0 {
-			by["__legacy__"] = raw
-		}
-	}
-	cfg := map[string]any{}
-	if cur, ok := by[sn].(map[string]any); ok {
+	s.charge.smart.mu.Lock()
+	defer s.charge.smart.mu.Unlock()
+	return updateDeviceSetting(s.Store, "smart_charge", sn, func(cur map[string]any) (any, error) {
+		cfg := map[string]any{}
 		for k, v := range cur {
 			cfg[k] = v
 		}
-	}
-	for k, v := range patch {
-		if v != nil {
-			cfg[k] = v
+		for k, v := range patch {
+			if v != nil {
+				cfg[k] = v
+			}
 		}
-	}
-	// Python's legacy `enabled` flag maps onto Go's mode field.
-	if on, ok := patch["enabled"].(bool); ok && patch["mode"] == nil {
-		if on && str(cfg, "mode") != "active" {
-			cfg["mode"] = "test"
-		} else if !on {
-			cfg["mode"] = "off"
+		// Legacy `enabled` flag maps onto Go's mode field.
+		if on, ok := patch["enabled"].(bool); ok && patch["mode"] == nil {
+			if on && str(cfg, "mode") != "active" {
+				cfg["mode"] = "test"
+			} else if !on {
+				cfg["mode"] = "off"
+			}
 		}
-	}
-	by[sn] = automation.NormalizeSmart(cfg)
-	if err = s.Store.Put("settings", "smart_charge", "", map[string]any{"by_device": by}); err != nil {
-		return nil, err
-	}
-	return by[sn], nil
+		return automation.NormalizeSmart(cfg), nil
+	})
 }
-func (s *Server) patchSolar(sn string, patch map[string]any) (map[string]any, error) {
-	s.solar.mu.Lock()
-	defer s.solar.mu.Unlock()
-	raw, err := s.Store.Get("settings", "solar_charge")
-	if err != nil && !isMissing(err) {
-		return nil, err
-	}
-	by, _ := raw["by_device"].(map[string]any)
-	if by == nil {
-		by = map[string]any{}
-		if len(raw) > 0 {
-			by["__legacy__"] = raw
+func (s *Server) patchSolar(sn string, patch map[string]any) (automation.SolarSettings, error) {
+	s.charge.solar.mu.Lock()
+	defer s.charge.solar.mu.Unlock()
+	if err := solarCharge.saveConfig(s, sn, func(map[string]any) (automation.SolarSettings, error) {
+		cur, err := s.solarConfig(sn)
+		if err != nil {
+			return automation.SolarSettings{}, err
 		}
-	}
-	old, err := s.solarConfig(sn)
-	if err != nil {
-		return nil, err
-	}
-	for k, v := range patch {
-		if k != "device_sn" && v != nil {
-			old[k] = v
+		old := cur.Map()
+		for k, v := range patch {
+			if k != "device_sn" && v != nil {
+				old[k] = v
+			}
 		}
-	}
-	by[sn] = automation.NormalizeSolar(old)
-	if err = s.Store.Put("settings", "solar_charge", "", map[string]any{"by_device": by}); err != nil {
-		return nil, err
+		return automation.NormalizeSolarSettings(old), nil
+	}); err != nil {
+		return automation.SolarSettings{}, err
 	}
 	return s.solarConfig(sn)
 }
 
 // assistantTool ports assistant_routes._dispatch_tool; results are redacted.
-func (s *Server) assistantTool(ctx context.Context, name string, args map[string]any) (any, error) {
-	sn := str(args, "device_sn")
-	if sn == "" {
-		sn = s.activeSerial()
-	}
-	now := time.Now().Unix()
-	need := func() error {
-		if sn == "" {
-			return errors.New("device_sn required")
-		}
-		return nil
-	}
-	var out any
-	switch name {
-	case "get_tab_snapshot", "get_telemetry":
-		st := s.status(&http.Request{URL: &url.URL{Path: "/"}, Header: http.Header{}})
-		t, _ := st["telemetry"].(map[string]any)
-		if t == nil {
-			t = map[string]any{}
-		}
-		out = map[string]any{"device_sn": sn, "telemetry": t, "connection_status": st["connection_status"], "battery_percent": t["battery_percent"]}
-	case "get_forecast":
-		fc := s.buildForecast(ctx, sn, now, true)
-		hours, _ := fc["forecast"].([]forecast.Row)
-		if len(hours) == 0 && fc["ready"] != true {
-			out = map[string]any{"error": "no forecast", "detail": fc["error"]}
-			break
-		}
-		floor := 20.0
-		if v, ok := numberArg(fc["low_battery_threshold"]); ok {
-			floor = v
-		}
-		sample := []forecast.Row{}
-		for i := 0; i < len(hours); i += 3 {
-			sample = append(sample, hours[i])
-		}
-		if n := len(hours); n > 0 && (n-1)%3 != 0 {
-			sample = append(sample, hours[n-1])
-		}
-		out = map[string]any{"ready": fc["ready"], "solar_coefficient": fc["solar_coefficient"], "solar_calibration": fc["solar_calibration"], "charge_ceiling_pct": fc["charge_ceiling_pct"], "capacity_wh": fc["capacity_wh"], "load_mode": fc["load_mode"], "overall_load_w": fc["overall_load_w"], "starting_soc_pct": fc["starting_soc_pct"], "daily": fc["daily"], "ev_divert": forecast.SummarizeEVDivert(hours, s.carLoad(sn), floor, s.tzOffset()), "forecast_sample": sample, "load_schedule": fc["load_schedule"]}
-	case "get_load_schedule":
-		if err := need(); err != nil {
-			return map[string]any{"error": err.Error()}, nil
-		}
-		sched, err := s.loadSchedule(sn)
-		if err != nil {
-			return nil, err
-		}
-		learned := []map[string]any{}
-		if h, _, _, err := s.energyInputs(sn, now, 14*24); err == nil {
-			learned = learnedProfile(forecast.FitLoadProfile(h, now, s.carLoad(sn), 3600))
-		}
-		sched["device_sn"], sched["learned_profile"] = sn, learned
-		out = sched
-	case "get_energy_totals":
-		minutes, err := s.Store.EnergyMinutes(sn, 0)
-		if err != nil {
-			return nil, err
-		}
-		t := store.EnergyTotals(minutes, float64(now), s.tzOffset())
-		t["device_sn"] = sn
-		out = t
-	case "list_suggestions":
-		rows, err := s.suggestions(s.Store, sn, "pending", 50)
-		if err != nil {
-			return nil, err
-		}
-		out = map[string]any{"suggestions": rows}
-	case "get_charge_status":
-		if err := need(); err != nil {
-			return map[string]any{"error": err.Error()}, nil
-		}
-		smart, _ := s.smartConfig(sn)
-		solar, _ := s.solarConfig(sn)
-		history, _ := s.smartHistory(sn)
-		out = map[string]any{"device_sn": sn, "smart_charge": smart, "solar_charge": solar, "recent_smart_decisions": history[:min(10, len(history))]}
-	case "query_samples", "query_weather", "query_predictions", "query_decisions", "query_battery_packs":
-		out = s.advisorQuery(sn, name, args)
-	case "get_device_params":
-		rows, err := s.resolveDeviceParams(ctx, sn, 14*24)
-		if err != nil {
-			return nil, err
-		}
-		out = map[string]any{"device_sn": sn, "params": rows, "tz_offset_seconds": s.tzOffset()}
-	case "get_energy_daily":
-		days := 90
-		if v, ok := numberArg(args["days"]); ok {
-			days = max(1, min(365, int(v)))
-		}
-		minutes, err := s.Store.EnergyMinutes(sn, float64(now-int64(days)*86400))
-		if err != nil {
-			return nil, err
-		}
-		out = map[string]any{"device_sn": sn, "days": days, "tz_offset_s": s.tzOffset(), "daily": store.EnergyDaily(minutes, s.tzOffset())}
-	case "get_daily_summary":
-		days := 7
-		if v, ok := numberArg(args["days"]); ok {
-			days = max(1, min(90, int(v)))
-		}
-		rows, err := s.Store.DailySummary(sn, now, days)
-		if err != nil {
-			return nil, err
-		}
-		out = map[string]any{"device_sn": sn, "days": days, "rows": rows}
-	case "get_cost_plan":
-		v, err := s.Store.Get("settings", "cost_plan")
-		if isMissing(err) {
-			v, err = map[string]any{"type": "flat", "rate_per_kwh": .30, "currency": "USD"}, nil
-		}
-		out = v
-	case "get_location":
-		loc, _, _ := s.savedLocation()
-		out = map[string]any{"latitude": loc["latitude"], "longitude": loc["longitude"], "label": loc["label"], "timezone": loc["timezone"], "tz_offset_seconds": s.tzOffset()}
-	case "get_solar_array":
-		plane, ok, err := s.weatherStore().Plane(sn)
-		if err != nil {
-			return nil, err
-		}
-		var array any
-		if ok {
-			array = plane
-		}
-		out = map[string]any{"device_sn": sn, "array": array}
-	case "list_automation_rules":
-		rows, err := s.Store.List("automation_rules", "", 0, 0)
-		if err != nil {
-			return nil, err
-		}
-		out = map[string]any{"rules": rows}
-	case "get_events":
-		limit := 100
-		if v, ok := numberArg(args["limit"]); ok {
-			limit = max(1, min(500, int(v)))
-		}
-		since, _ := numberArg(args["since"])
-		events, err := s.f7Events(since)
-		if err != nil {
-			return nil, err
-		}
-		if s.Bridge != nil {
-			if res, err := s.Bridge.Call(ctx, "get_events", map[string]any{"limit": limit, "since": since}); err == nil {
-				if rows, ok := res["events"].([]any); ok {
-					for _, r := range rows {
-						if m, ok := r.(map[string]any); ok {
-							events = append(events, m)
-						}
-					}
-				}
-			}
-		}
-		sort.SliceStable(events, func(i, j int) bool { return forecast.Number(events[i], "ts") < forecast.Number(events[j], "ts") })
-		out = map[string]any{"events": events[max(0, len(events)-limit):]}
-	case "fit_device_param":
-		key := str(args, "key")
-		if key == "" {
-			return map[string]any{"error": "key required"}, nil
-		}
-		res, status, detail := s.fitDeviceParam(ctx, sn, key, args["lookback_hours"], args["apply"] == true)
-		if status != 200 {
-			return map[string]any{"error": detail}, nil
-		}
-		out = res
-	case "schedule_upsert":
-		if err := need(); err != nil {
-			return nil, err
-		}
-		rec, err := s.loadSchedule(sn)
-		if err != nil {
-			return nil, err
-		}
-		windows, _ := rec["windows"].([]any)
-		kind := str(args, "kind")
-		if kind == "" {
-			kind = "once"
-		}
-		event := map[string]any{"id": args["id"], "label": str(args, "label"), "start": args["start"], "end": args["end"], "watts": args["watts"], "kind": kind, "date": args["date"], "weekdays": args["weekdays"]}
-		replaced := false
-		if id := str(args, "id"); id != "" {
-			for i, w := range windows {
-				if m, ok := w.(map[string]any); ok && str(m, "id") == id {
-					for k, v := range event {
-						if v != nil {
-							m[k] = v
-						}
-					}
-					windows[i], replaced = m, true
-					break
-				}
-			}
-		}
-		if !replaced {
-			windows = append(windows, event)
-		}
-		rec["mode"], rec["windows"] = "scheduled", windows
-		saved := NormalizeLoadSchedule(rec)
-		if err = s.Store.Put("settings", "load_schedule:"+sn, sn, saved); err != nil {
-			return nil, err
-		}
-		out = map[string]any{"ok": true, "schedule": saved}
-	case "schedule_delete":
-		if err := need(); err != nil {
-			return nil, err
-		}
-		id := str(args, "id")
-		if id == "" {
-			return nil, errors.New("id required")
-		}
-		rec, err := s.loadSchedule(sn)
-		if err != nil {
-			return nil, err
-		}
-		keep := []any{}
-		list, _ := rec["windows"].([]any)
-		for _, w := range list {
-			if m, ok := w.(map[string]any); !ok || str(m, "id") != id {
-				keep = append(keep, w)
-			}
-		}
-		rec["windows"] = keep
-		saved := NormalizeLoadSchedule(rec)
-		if err = s.Store.Put("settings", "load_schedule:"+sn, sn, saved); err != nil {
-			return nil, err
-		}
-		out = map[string]any{"ok": true, "schedule": saved}
-	case "smart_charge_set":
-		if err := need(); err != nil {
-			return nil, err
-		}
-		patch := map[string]any{}
-		for _, k := range []string{"enabled", "mode", "max_charge_w", "target_sunrise_soc_pct", "max_on_duration_minutes"} {
-			if args[k] != nil {
-				patch[k] = args[k]
-			}
-		}
-		cfg, err := s.patchSmart(sn, patch)
-		if err != nil {
-			return nil, err
-		}
-		out = map[string]any{"ok": true, "config": cfg}
-	case "solar_charge_set":
-		if err := need(); err != nil {
-			return nil, err
-		}
-		cfg, err := s.patchSolar(sn, args)
-		if err != nil {
-			return nil, err
-		}
-		out = map[string]any{"ok": true, "config": cfg}
-	case "set_output":
-		port := str(args, "port")
-		if port != "ac" && port != "dc" && port != "usb" && port != "car" {
-			return nil, errors.New("invalid port")
-		}
-		if s.Bridge == nil {
-			return nil, errors.New("device bridge unavailable")
-		}
-		on := args["on"] == true
-		if port == "ac" && !on {
-			done := s.watchdogUserOff(sn)
-			defer done()
-		}
-		if _, err := s.Bridge.Call(ctx, "set_output", map[string]any{"port": port, "on": on, "device_sn": sn}); err != nil {
-			return nil, err
-		}
-		out = map[string]any{"ok": true, "port": port, "on": on}
-	case "apply_suggestion":
-		id, ok := numberArg(args["id"])
-		if !ok {
-			return nil, errors.New("id required")
-		}
-		res, err := s.applySuggestion(int64(id))
-		if err != nil {
-			return nil, err
-		}
-		out = res
-	default:
-		out = map[string]any{"error": "unknown tool " + name}
-	}
-	return redactSecrets(out, 0), nil
-}
 
 func (s *Server) createToolRun(st *store.Store, conv, name string, args map[string]any, message, status string) (map[string]any, error) {
 	id := store.ID()
@@ -507,8 +202,8 @@ func (s *Server) attachmentBlocks(ids []string) ([]assistant.Block, []string) {
 
 // chatTurn ports run_chat_turn: write tools become pending unless autopilot.
 func (s *Server) chatTurn(ctx context.Context, conv string, b map[string]any) (map[string]any, error) {
-	s.assistant.mu.Lock()
-	defer s.assistant.mu.Unlock()
+	s.ai.chatMu.Lock()
+	defer s.ai.chatMu.Unlock()
 	agent, key := s.aiAgent("advisor", str(b, "model"))
 	text := str(b, "message")
 	if text == "" {
@@ -558,7 +253,7 @@ func (s *Server) chatTurn(ctx context.Context, conv string, b map[string]any) (m
 		return nil, err
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
-		return forecast.Number(rows[i], "created_at") < forecast.Number(rows[j], "created_at")
+		return num.FloatFrom(rows[i], "created_at") < num.FloatFrom(rows[j], "created_at")
 	})
 	history := []assistant.Turn{}
 	for _, r := range rows {
