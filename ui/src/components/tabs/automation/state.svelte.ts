@@ -59,6 +59,7 @@ export function createAutomation() {
   let ruleMsg = $state('');
   let historyRuleId = $state<string | null>(null);
   let ruleFirings = $state.raw<RuleFiring[]>([]);
+  let historyLoading = $state(false);
 
   // Insights
   let insights = $state.raw<{
@@ -199,21 +200,18 @@ export function createAutomation() {
     }
   }
 
+  // Loads don't set `busy`: it disables every button, and the slowest of
+  // these (the advisor's suggestions) can take a long time on the Pi.
   async function refreshAll() {
-    busy = true;
     msg = '';
-    try {
-      await Promise.all([
-        loadRules(),
-        loadKasa(),
-        loadKasaCreds(),
-        loadSmart(),
-        loadSolar(),
-        loadInsights(),
-      ]);
-    } finally {
-      busy = false;
-    }
+    await Promise.all([
+      loadRules(),
+      loadKasa(),
+      loadKasaCreds(),
+      loadSmart(),
+      loadSolar(),
+      loadInsights(),
+    ]);
   }
 
   /** Initial load + listeners; returns the cleanup. Call from the tab's onMount. */
@@ -449,8 +447,8 @@ export function createAutomation() {
   }
 
   async function showRuleHistory(rule: Rule) {
-    busy = true;
     historyRuleId = rule.id;
+    historyLoading = true;
     try {
       const j = await api<{
         firings?: RuleFiring[];
@@ -460,7 +458,7 @@ export function createAutomation() {
       ruleFirings = [];
       msg = err instanceof Error ? err.message : 'History failed';
     } finally {
-      busy = false;
+      historyLoading = false;
     }
   }
 
@@ -698,6 +696,9 @@ export function createAutomation() {
     },
     set historyRuleId(v) {
       historyRuleId = v;
+    },
+    get historyLoading() {
+      return historyLoading;
     },
     get ruleFirings() {
       return ruleFirings;

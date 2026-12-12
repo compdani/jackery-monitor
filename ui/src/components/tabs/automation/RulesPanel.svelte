@@ -67,7 +67,6 @@
             <button
               class="btn btn-ghost btn-tiny"
               type="button"
-              disabled={a.busy}
               onclick={() => a.showRuleHistory(rule)}
             >
               History
@@ -87,29 +86,16 @@
   {/if}
 </section>
 
-{#if runMsg}
-  <p class="hint" role="status">{runMsg}</p>
-{/if}
-
-{#key editing?.id ?? 'new'}
-  <RuleBuilder
-    kasa={a.kasa}
-    {editing}
-    onsaved={() => {
-      editing = null;
-      a.reloadRules();
-    }}
-    oncancel={() => (editing = null)}
-  />
-{/key}
-
 {#if a.historyRuleId}
   <section class="card">
     <div class="card-header">
       <h2>Rule history</h2>
-      <span class="hint">{a.historyRuleId}</span>
+      <span class="hint">{a.rules.find((r) => r.id === a.historyRuleId)?.name || a.historyRuleId}</span>
+      <button class="btn btn-ghost btn-tiny" type="button" onclick={() => (a.historyRuleId = null)}>Close</button>
     </div>
-    {#if !a.ruleFirings.length}
+    {#if a.historyLoading}
+      <p class="hint">Loading…</p>
+    {:else if !a.ruleFirings.length}
       <p class="hint">No firings in the last 30 days.</p>
     {:else}
       <ul style="list-style:none; padding:0; margin:0">
@@ -138,6 +124,23 @@
     {/if}
   </section>
 {/if}
+
+{#if runMsg}
+  <p class="hint" role="status">{runMsg}</p>
+{/if}
+
+{#key editing?.id ?? 'new'}
+  <RuleBuilder
+    kasa={a.kasa}
+    {editing}
+    onsaved={() => {
+      editing = null;
+      a.reloadRules();
+    }}
+    oncancel={() => (editing = null)}
+  />
+{/key}
+
 
 <style>
   .once-badge { font-size: 11px; border: 1px solid var(--border); border-radius: 999px; padding: 1px 6px; margin-right: 4px; }
