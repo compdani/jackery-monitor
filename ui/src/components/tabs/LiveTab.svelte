@@ -9,6 +9,7 @@
   import PollingCard from './live/PollingCard.svelte';
   import PowerCard from './live/PowerCard.svelte';
   import SiseliPanelsCard from './live/SiseliPanelsCard.svelte';
+  import TeslaSessionCard from './automation/TeslaSessionCard.svelte';
   import { viewingSiseli } from '$lib/siseli';
 
   // Each card owns its state, timers and device-change resets; see ./live/.
@@ -44,6 +45,8 @@
   <PowerCard show={!isSiseli} />
 
   <PinnedSiseliControls />
+
+  <TeslaSessionCard compact />
 
   <BatteryPacksCard />
 

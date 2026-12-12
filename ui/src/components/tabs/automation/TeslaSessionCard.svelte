@@ -6,6 +6,9 @@
   import { fleetChoices, deviceName } from './fleet';
   import type { Rule } from './types';
 
+  /** compact: the small Live-tab widget (one row, no explainer). */
+  let { compact = false }: { compact?: boolean } = $props();
+
   type Session = {
     active: boolean;
     started_at?: number;
@@ -87,6 +90,44 @@
   });
 </script>
 
+{#if compact}
+<section class="card ts-mini">
+  <div class="card-header">
+    <h2>Tesla session</h2>
+    {#if session?.active}<span class="hint">running · {since(session.started_at)}</span>{/if}
+  </div>
+  {#if session?.active}
+    <div class="ts-row">
+      <span><strong>{(session.output_kwh ?? 0).toFixed(2)} kWh</strong> from {deviceName(session.source_sn)}</span>
+      <button class="btn btn-ghost btn-small" type="button" disabled={busy} onclick={end}>End</button>
+    </div>
+    {#if session.rules?.length}
+      <p class="hint ts-small">Stops on {session.rules.map((r) => r.name || r.id).join(' or ')}</p>
+    {/if}
+  {:else}
+    <div class="ts-row">
+      <select class="device-select" bind:value={source} aria-label="Tesla is plugged into">
+        {#each batteries as d (d.sn)}<option value={d.sn}>{d.name}</option>{/each}
+      </select>
+      {#each rules as r (r.id)}
+        <label class="ts-check ts-small">
+          <input
+            type="checkbox"
+            checked={picked.includes(r.id)}
+            onchange={() => (picked = picked.includes(r.id) ? picked.filter((x) => x !== r.id) : [...picked, r.id])}
+          />
+          {r.name || r.id}
+        </label>
+      {/each}
+      <button class="btn btn-primary btn-small" type="button" disabled={busy || !source} onclick={start}>Start</button>
+    </div>
+    {#if session?.ended_at}
+      <p class="hint ts-small">Last: {at(session.started_at)} · {(session.output_kwh ?? 0).toFixed(2)} kWh from {deviceName(session.source_sn)}</p>
+    {/if}
+  {/if}
+  {#if msg}<p class="hint ts-small" role="status">{msg}</p>{/if}
+</section>
+{:else}
 <section class="card device-card">
   <div class="card-header">
     <h2>Tesla session</h2>
@@ -139,8 +180,16 @@
   {/if}
   {#if msg}<p class="hint" role="status">{msg}</p>{/if}
 </section>
+{/if}
 
 <style>
   .ts-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 12px; }
   .ts-check { display: flex; gap: 6px; align-items: center; font-size: 14px; }
+  .ts-mini { padding-top: 12px; padding-bottom: 12px; }
+  .ts-mini .card-header { margin-bottom: 6px; }
+  .ts-mini h2 { font-size: 15px; }
+  .ts-row { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+  .ts-row select { width: auto; min-width: 0; padding-top: 4px; padding-bottom: 4px; }
+  .ts-small { font-size: 12.5px; margin: 6px 0 0; }
+  .ts-row .ts-small { margin: 0; }
 </style>
