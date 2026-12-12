@@ -133,6 +133,14 @@ var apiRoutes = []apiRoute{
 		handle:   (*Server).automationRoutes,
 	},
 	{
+		prefixes: []string{"/api/automation/topology"},
+		handle:   (*Server).topologyRoutes,
+	},
+	{
+		prefixes: []string{"/api/reports/"},
+		handle:   (*Server).reportRoutes,
+	},
+	{
 		prefixes: []string{"/api/forecast", "/api/location", "/api/devices/params", "/api/diagnostics/"},
 		handle:   (*Server).forecastRoutes,
 	},

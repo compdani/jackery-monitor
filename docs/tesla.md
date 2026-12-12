@@ -69,6 +69,8 @@ All require the app session or bearer token, except the public key and the OAuth
 | `GET /api/tesla/charging/sessions` | Sessions with kWh and cost (`?limit=`) |
 | `POST /api/tesla/charging/poll` | Poll now |
 | `POST /api/tesla/app_token` | `{"days":365}` |
+| `POST /api/tesla/charge` | `{"command":"charge_stop"\|"charge_start"\|"set_charge_limit","percent":80}`. Wakes the car, sends the command over the navigation transport (signed infotainment, or REST), then asks the poller to refresh. A refusal that means the state already holds (stopping a car that isn't charging) counts as success. |
+| `GET`/`POST /api/tesla/charge_entries`, `DELETE /api/tesla/charge_entries/{id}` | Manual charge log: `{"start_ts","end_ts","charged_kwh","source_sn","note"}`. Each entry comes back with its `split` (see below). Entries for the same battery can't overlap (409). |
 
 ## Charging cost
 
@@ -79,6 +81,52 @@ All require the app session or bearer token, except the public key and the OAuth
 - **What isn't priced at home rates:**
   - Supercharger sessions, and sessions more than `home_radius_m` (250 m) from the saved dashboard location, are reported as `unpriced_kwh`.
   - Energy already added before the first sample of a session is priced at the first sample's rate and also reported in `unpriced_kwh`.
+
+## Manual charge log (solar vs. wall)
+
+The automatic sessions above price wall energy from Tesla's counters. The
+manual log is separate: you enter how much the car charged over a period and
+which battery it was plugged into (the Explorer, or the Delta linked to JJN).
+The numbers are used raw, with **no loss or efficiency correction**:
+
+| Line | Formula |
+| --- | --- |
+| Charged total | the kWh you entered |
+| Charged from solar | `min(total, source battery output over the period)` |
+| Charged from the wall | `total − from solar`, never below 0 |
+| Wall cost | wall kWh × the average cost-plan rate over the period |
+
+The source battery's output includes anything else it powered during the
+period. Reports prorate entries that cross the report's edges by time.
+
+## Tesla charging controller (`/api/automation/topology`)
+
+`tesla_connection` says where the car is plugged in:
+
+- **`explorer`.** JJN (`feeder_sn`, a Siseli inverter) feeds the Explorer
+  through its Load output (`LoadSwitchSetting`).
+  - JJN turns its Load on when the Explorer is at or below
+    `feed_start_explorer_pct` and JJN is above its floor plus hysteresis.
+  - JJN turns its Load off at `feeder_floor_pct`, or at
+    `feed_stop_explorer_pct` when that's set. The Explorer keeps charging the
+    car after JJN stops.
+  - At `explorer_floor_pct`: Tesla `charge_stop` → wait `stop_delay_s` →
+    Explorer `explorer_port` off.
+- **`delta`.** The car charges from the Delta linked to JJN. When the Delta
+  reaches `delta_floor_pct` or JJN reaches `feeder_floor_pct`: Tesla
+  `charge_stop` → wait → Delta AC off.
+
+The controller runs every 30 seconds in `RulesLoop`. It never acts on
+readings more than 15 minutes old. When the car's charge state is fresh and
+shows it unplugged, the controller stays idle. When the car's state is
+unknown, it works from battery levels alone.
+
+After a stop, the controller re-arms once SOC is back above the floor plus
+`hysteresis_pct`, or when the car is unplugged. `POST
+/api/automation/topology/reset` re-arms it by hand.
+
+While a connection is active, the controller owns the ports and the Load
+switch it drives: plain rules get a 409 if they try to switch them.
 
 ## Trip routing (`/api/route/*`)
 

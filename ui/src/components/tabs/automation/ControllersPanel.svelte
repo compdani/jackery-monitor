@@ -1,8 +1,11 @@
 <script lang="ts">
+  import TeslaChargingCard from './TeslaChargingCard.svelte';
   import type { Automation } from './state.svelte';
 
   let { a }: { a: Automation } = $props();
 </script>
+
+<TeslaChargingCard />
 
 <section class="card device-card">
   <div class="card-header">

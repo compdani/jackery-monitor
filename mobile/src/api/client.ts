@@ -336,6 +336,13 @@ export const endpoints = {
     api(`/api/automation/rules/${id}/history`, { query: { days } }),
   disableRules: (rule_ids: string[]) =>
     api("/api/automation/rules/disable", { method: "POST", body: { rule_ids } }),
+  runRule: (id: string) => api(`/api/automation/rules/${id}/run`, { method: "POST" }),
+  teslaTopology: () => api("/api/automation/topology"),
+  teslaCharge: (command: "charge_stop" | "charge_start" | "set_charge_limit", percent?: number) =>
+    api("/api/tesla/charge", { method: "POST", body: { command, percent } }),
+  teslaChargeEntries: () => api("/api/tesla/charge_entries"),
+  generateReport: (body: Record<string, unknown>) =>
+    api("/api/reports/generate", { method: "POST", body }),
 
   kasaCreds: () => api("/api/kasa/credentials"),
   saveKasaCreds: (email: string, password: string) =>

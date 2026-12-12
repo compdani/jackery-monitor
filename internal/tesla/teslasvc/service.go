@@ -502,3 +502,37 @@ func (s *Service) Status() map[string]any {
 	}
 	return out
 }
+
+// Charge wakes the car and sends a charge command (see tesla.Client.Charge),
+// then asks the poller to refresh charge state.
+func (s *Service) Charge(ctx context.Context, cmd string, pct int) error {
+	if err := tesla.ValidChargeCommand(cmd, pct); err != nil {
+		return err
+	}
+	cfg, err := s.Config()
+	if err != nil || cfg.VIN == "" {
+		return errors.New("tesla not configured")
+	}
+	withKey := cfg.NavTransport != tesla.TransportREST
+	c, err := s.Client(cfg, withKey)
+	if err != nil {
+		return err
+	}
+	if err := c.Wake(ctx); err != nil {
+		return fmt.Errorf("wake: %w", err)
+	}
+	err = c.Charge(ctx, cmd, pct)
+	s.Kick()
+	return err
+}
+
+// LastSample returns the most recent charge-state reading, or nil.
+func (s *Service) LastSample() *tesla.ChargeSample {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lastSample == nil {
+		return nil
+	}
+	v := *s.lastSample
+	return &v
+}

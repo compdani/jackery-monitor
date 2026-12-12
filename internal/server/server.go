@@ -748,6 +748,15 @@ func (s *Server) persistObservation(ctx context.Context, p map[string]any) {
 				for dst, src := range map[string]string{"input_w": "input_power_w", "output_w": "output_power_w", "solar_w": "solar_input_w"} {
 					row[dst] = t[src]
 				}
+				// JJN → Explorer arrives as Explorer solar input; while the
+				// feeder's Load is on that share is an internal transfer.
+				if solar, ok := t["solar_input_w"].(float64); ok {
+					if xfer := s.feedTransfer(sn, solar); xfer > 0 {
+						row["transfer_in_w"] = xfer
+						row["solar_input_w"] = solar - xfer
+						row["solar_w"] = solar - xfer
+					}
+				}
 				if e := s.Store.Put("samples", fmt.Sprintf("observation:%s:%.6f", sn, stamp), sn, row); e != nil {
 					s.Store.App.Logger().Error("persist telemetry", "error", e)
 				}

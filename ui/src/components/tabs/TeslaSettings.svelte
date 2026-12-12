@@ -165,6 +165,14 @@
     }
   }
 
+  let chargeLimit = $state(80);
+  function chargeCmd(command: 'charge_stop' | 'charge_start' | 'set_charge_limit') {
+    const label = { charge_stop: 'Stop charging', charge_start: 'Start charging', set_charge_limit: 'Set charge limit' }[command];
+    return run(label, async () => {
+      await apiPost('/tesla/charge', { command, percent: command === 'set_charge_limit' ? chargeLimit : undefined });
+    });
+  }
+
   function saveConfig(e: SubmitEvent) {
     e.preventDefault();
     return run('Save', async () => {
@@ -525,7 +533,16 @@
       {#if status.next_poll}· next {fmtTime(status.next_poll)}{/if}
     </p>
   {/if}
-  <button class="btn btn-ghost" type="button" disabled={busy || !status?.connected} onclick={poll}>Check now</button>
+  <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center">
+    <button class="btn btn-ghost" type="button" disabled={busy || !status?.connected} onclick={poll}>Check now</button>
+    <button class="btn btn-ghost" type="button" disabled={busy || !status?.connected} onclick={() => chargeCmd('charge_stop')}>Stop charging</button>
+    <button class="btn btn-ghost" type="button" disabled={busy || !status?.connected} onclick={() => chargeCmd('charge_start')}>Start charging</button>
+    <label class="hint" style="display:flex; gap:6px; align-items:center">
+      limit
+      <input type="number" min="50" max="100" bind:value={chargeLimit} style="width:70px" aria-label="Charge limit %" />%
+      <button class="btn btn-ghost btn-tiny" type="button" disabled={busy || !status?.connected} onclick={() => chargeCmd('set_charge_limit')}>Set</button>
+    </label>
+  </div>
   {#if sessions.length === 0}
     <p class="hint" style="margin-top:12px">No charging sessions yet.</p>
   {:else}

@@ -3,7 +3,7 @@
 import { api, apiPost } from '$lib/api';
 import { live } from '$lib/stores/live.svelte';
 import { getString, setString, KEYS } from '$lib/prefs';
-import type { DecisionRow, KasaDevice, Rule, Subtab, Suggestion } from './types';
+import type { DecisionRow, KasaDevice, Rule, RuleFiring, Subtab, Suggestion } from './types';
 
 export function createAutomation() {
   let subtab = $state<Subtab>(
@@ -58,9 +58,7 @@ export function createAutomation() {
   let ruleAction = $state<'on' | 'off'>('on');
   let ruleMsg = $state('');
   let historyRuleId = $state<string | null>(null);
-  let ruleFirings = $state.raw<
-    { fired_at?: number; action?: string; soc_at_fire?: number; reason?: string }[]
-  >([]);
+  let ruleFirings = $state.raw<RuleFiring[]>([]);
 
   // Insights
   let insights = $state.raw<{
@@ -455,7 +453,7 @@ export function createAutomation() {
     historyRuleId = rule.id;
     try {
       const j = await api<{
-        firings?: { fired_at?: number; action?: string; soc_at_fire?: number; reason?: string }[];
+        firings?: RuleFiring[];
       }>(`/automation/rules/${encodeURIComponent(rule.id)}/history?days=30`);
       ruleFirings = j.firings || [];
     } catch (err) {
@@ -744,6 +742,7 @@ export function createAutomation() {
     toggleKasa,
     saveKasaCreds,
     toggleRule,
+    reloadRules: loadRules,
     createRule,
     deleteRule,
     showRuleHistory,

@@ -101,15 +101,16 @@ func (s *Store) EnsureEnergyRollups(sn string) error {
 					"input": numutil.FloatFrom(row, "input_wh"), "output": numutil.FloatFrom(row, "output_wh"),
 					"solar": numutil.FloatFrom(row, "solar_wh"), "ac": numutil.FloatFrom(row, "ac_input_wh"),
 					"diverted": numutil.FloatFrom(row, "solar_charge_diverted_wh"), "coverage": numutil.FloatFrom(row, "solar_coverage_s"),
+					"transfer": numutil.FloatFrom(row, "transfer_in_wh"),
 				}
 				for column, field := range minuteTelemetry {
 					params[column] = numutil.FloatFrom(row, field)
 					params["has_"+column] = row[field] != nil
 				}
 				_, err := app.DB().NewQuery(`INSERT INTO energy_minutes (
-    id,device_sn,ts,input_wh,output_wh,solar_wh,ac_input_wh,solar_charge_diverted_wh,solar_coverage_s,
+    id,device_sn,ts,input_wh,output_wh,solar_wh,ac_input_wh,solar_charge_diverted_wh,solar_coverage_s,transfer_in_wh,
     input_w,output_w,solar_w,ac_input_w,soc,system_soc,has_input_w,has_output_w,has_solar_w,has_ac_input_w,has_soc,has_system_soc)
-    VALUES ({:id},{:sn},{:ts},{:input},{:output},{:solar},{:ac},{:diverted},{:coverage},
+    VALUES ({:id},{:sn},{:ts},{:input},{:output},{:solar},{:ac},{:diverted},{:coverage},{:transfer},
     {:input_w},{:output_w},{:solar_w},{:ac_input_w},{:soc},{:system_soc},{:has_input_w},{:has_output_w},{:has_solar_w},{:has_ac_input_w},{:has_soc},{:has_system_soc})`).Bind(params).Execute()
 				if err != nil {
 					return err
@@ -298,4 +299,35 @@ func (s *Store) SolarSinceFromRollups(sn string, since float64) (float64, error)
 	err := s.App.DB().NewQuery(`SELECT COALESCE(sum(solar_wh), 0) AS solar_wh FROM energy_minutes WHERE device_sn={:sn} AND ts>={:since}`).
 		Bind(dbx.Params{"sn": sn, "since": since}).One(&row)
 	return row.Solar, err
+}
+
+// PeriodTotals is one device's energy over [From, To).
+type PeriodTotals struct {
+	From       float64 `json:"from" db:"-"`
+	To         float64 `json:"to" db:"-"`
+	InputWH    float64 `json:"input_wh" db:"input_wh"`
+	OutputWH   float64 `json:"output_wh" db:"output_wh"`
+	SolarWH    float64 `json:"solar_wh" db:"solar_wh"`
+	ACInputWH  float64 `json:"ac_input_wh" db:"ac_input_wh"`
+	TransferWH float64 `json:"transfer_in_wh" db:"transfer_in_wh"`
+	DivertedWH float64 `json:"solar_charge_diverted_wh" db:"solar_charge_diverted_wh"`
+	PeakSolarW float64 `json:"peak_solar_w" db:"peak_solar_w"`
+	PeakOutW   float64 `json:"peak_output_w" db:"peak_output_w"`
+	Minutes    float64 `json:"minutes" db:"minutes"`
+}
+
+// EnergyPeriod sums sn's minute rollups over [from, to).
+func (s *Store) EnergyPeriod(sn string, from, to float64) (PeriodTotals, error) {
+	out := PeriodTotals{From: from, To: to}
+	if err := s.EnsureEnergyRollups(sn); err != nil {
+		return out, err
+	}
+	err := s.App.DB().NewQuery(`SELECT COALESCE(sum(input_wh),0) AS input_wh, COALESCE(sum(output_wh),0) AS output_wh,
+ COALESCE(sum(solar_wh),0) AS solar_wh, COALESCE(sum(ac_input_wh),0) AS ac_input_wh,
+ COALESCE(sum(solar_charge_diverted_wh),0) AS solar_charge_diverted_wh, COALESCE(sum(transfer_in_wh),0) AS transfer_in_wh,
+ COALESCE(max(solar_w),0) AS peak_solar_w, COALESCE(max(output_w),0) AS peak_output_w, count(*) AS minutes
+ FROM energy_minutes WHERE device_sn={:sn} AND ts>={:from} AND ts<{:to}`).
+		Bind(dbx.Params{"sn": sn, "from": from, "to": to}).One(&out)
+	out.From, out.To = from, to
+	return out, err
 }

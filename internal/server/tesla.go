@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/compdani/jackery-monitor/internal/num"
 	"github.com/compdani/jackery-monitor/internal/store"
 	"github.com/compdani/jackery-monitor/internal/tesla"
 	"github.com/compdani/jackery-monitor/internal/tesla/teslasvc"
@@ -101,6 +102,10 @@ func (s *Server) teslaRoutes(w http.ResponseWriter, r *http.Request, b map[strin
 	}
 	svc := s.teslaSvc()
 	route := r.Method + " " + strings.TrimPrefix(p, "/api/tesla")
+	if id, ok := strings.CutPrefix(route, "DELETE /charge_entries/"); ok {
+		s.teslaDeleteChargeEntry(w, id)
+		return true
+	}
 	if id, ok := strings.CutPrefix(route, "DELETE /places/corrections/"); ok {
 		if err := s.Store.DeletePlaceCorrection(id); errors.Is(err, sql.ErrNoRows) {
 			fail(w, 404, "correction not found")
@@ -143,6 +148,24 @@ func (s *Server) teslaRoutes(w http.ResponseWriter, r *http.Request, b map[strin
 			return true
 		}
 		jsonOut(w, 200, map[string]any{"ok": true, "state": "online"})
+	case "POST /charge":
+		cmd := str(b, "command")
+		pct := int(num.FloatFrom(b, "percent"))
+		if err := tesla.ValidChargeCommand(cmd, pct); err != nil {
+			fail(w, 400, err.Error())
+			return true
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+		defer cancel()
+		if err := svc.Charge(ctx, cmd, pct); err != nil {
+			fail(w, 502, err.Error())
+			return true
+		}
+		jsonOut(w, 200, map[string]any{"ok": true, "command": cmd})
+	case "GET /charge_entries":
+		s.teslaChargeEntries(w, r)
+	case "POST /charge_entries":
+		s.teslaSaveChargeEntry(w, b)
 	case "POST /navigate":
 		s.teslaNavigate(w, b)
 	case "POST /navigate/gps":

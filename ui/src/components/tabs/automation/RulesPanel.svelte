@@ -1,7 +1,27 @@
 <script lang="ts">
+  import { apiPost } from '$lib/api';
+  import RuleBuilder from './RuleBuilder.svelte';
+  import { deviceName } from './fleet';
   import type { Automation } from './state.svelte';
+  import type { Rule } from './types';
 
   let { a }: { a: Automation } = $props();
+  let editing = $state<Rule | null>(null);
+  let runMsg = $state('');
+
+  async function runNow(rule: Rule) {
+    if (!confirm(`Run “${rule.name || rule.id}” now? Its steps run even if the conditions are not met.`)) return;
+    try {
+      await apiPost(`/automation/rules/${encodeURIComponent(rule.id)}/run`);
+      runMsg = `Started “${rule.name || rule.id}”. Steps appear in History.`;
+    } catch (err) {
+      runMsg = err instanceof Error ? err.message : 'Run failed';
+    }
+  }
+
+  function legacySummary(rule: Rule) {
+    return `When ${deviceName(rule.jackery_device_sn)} SOC ${rule.operator || '?'} ${rule.value ?? '?'}% → plug ${rule.kasa_alias || rule.kasa_host || '—'} ${(rule.action || '').toUpperCase()}`;
+  }
 </script>
 
 <section class="card">
@@ -20,13 +40,21 @@
           <div>
             <strong>{rule.name || rule.id}</strong>
             <div class="hint">
-              SOC {rule.operator || '?'} {rule.value ?? '?'}% →
-              {(rule.action || '').toUpperCase()} · {rule.kasa_alias || rule.kasa_host || '—'}
+              {rule.summary || legacySummary(rule)}
               · last {a.fmtFired(rule.last_fired)}
+              {#if rule.cooldown_s} · cooldown {rule.cooldown_s}s{/if}
               {#if rule.last_error} · err: {rule.last_error}{/if}
             </div>
           </div>
           <div style="display:flex; gap:6px; flex-wrap:wrap">
+            <button class="btn btn-ghost btn-tiny" type="button" disabled={a.busy} onclick={() => (editing = rule)}>
+              Edit
+            </button>
+            {#if rule.actions?.length}
+              <button class="btn btn-ghost btn-tiny" type="button" disabled={a.busy} onclick={() => runNow(rule)}>
+                Run now
+              </button>
+            {/if}
             <button
               class="btn btn-ghost btn-tiny"
               type="button"
@@ -58,63 +86,21 @@
   {/if}
 </section>
 
-<section class="card device-card">
-  <div class="card-header">
-    <h2>Create rule</h2>
-  </div>
-  <form onsubmit={a.createRule}>
-    <div class="auto-form-grid">
-      <label class="auto-field">
-        <span class="auto-label">Name</span>
-        <input type="text" bind:value={a.ruleName} placeholder="Optional" />
-      </label>
-      <label class="auto-field">
-        <span class="auto-label">Device SN</span>
-        <select bind:value={a.ruleSn} required>
-          <option value="">— pick —</option>
-          {#each a.jackeryDevices as d (d.device_id || d.device_sn)}
-            <option value={d.device_sn || ''}>
-              {d.name || d.model_name || d.device_sn}
-            </option>
-          {/each}
-        </select>
-      </label>
-      <label class="auto-field">
-        <span class="auto-label">Kasa host</span>
-        <select bind:value={a.ruleHost} required>
-          <option value="">— pick —</option>
-          {#each a.kasa as d (d.host)}
-            <option value={d.host}>{d.alias || d.host}</option>
-          {/each}
-        </select>
-      </label>
-      <label class="auto-field">
-        <span class="auto-label">Threshold %</span>
-        <input type="number" min="0" max="100" bind:value={a.ruleThreshold} required />
-      </label>
-      <label class="auto-field">
-        <span class="auto-label">Direction</span>
-        <select bind:value={a.ruleDirection}>
-          <option value="below">below (SOC &lt;)</option>
-          <option value="above">above (SOC &gt;)</option>
-        </select>
-      </label>
-      <label class="auto-field">
-        <span class="auto-label">Action</span>
-        <select bind:value={a.ruleAction}>
-          <option value="on">on</option>
-          <option value="off">off</option>
-        </select>
-      </label>
-    </div>
-    <button class="btn btn-primary" type="submit" style="margin-top:12px" disabled={a.busy}>
-      Create rule
-    </button>
-  </form>
-  {#if a.ruleMsg}
-    <p class="hint" style="margin-top:10px" role="status">{a.ruleMsg}</p>
-  {/if}
-</section>
+{#if runMsg}
+  <p class="hint" role="status">{runMsg}</p>
+{/if}
+
+{#key editing?.id ?? 'new'}
+  <RuleBuilder
+    kasa={a.kasa}
+    {editing}
+    onsaved={() => {
+      editing = null;
+      a.reloadRules();
+    }}
+    oncancel={() => (editing = null)}
+  />
+{/key}
 
 {#if a.historyRuleId}
   <section class="card">
@@ -126,14 +112,25 @@
       <p class="hint">No firings in the last 30 days.</p>
     {:else}
       <ul style="list-style:none; padding:0; margin:0">
-        {#each a.ruleFirings.slice(0, 30) as f, i (`f-${f.fired_at ?? i}`)}
+        {#each a.ruleFirings.slice(0, 40) as f, i (i)}
           <li style="padding:6px 0; border-bottom:1px solid var(--border-soft)">
-            <strong>{(f.action || '').toUpperCase()}</strong>
-            <span class="hint">
-              · {a.fmtFired(f.fired_at)}
-              {#if f.soc_at_fire != null} · SOC {Math.round(f.soc_at_fire)}%{/if}
-              {#if f.reason} · {f.reason}{/if}
-            </span>
+            {#if f.step}
+              <span class="hint">step {f.step}/{f.steps}</span>
+              <strong>{f.action}</strong>
+              <span class="hint">
+                · {a.fmtFired(f.fired_at)} · {f.executed ? 'done' : `failed: ${f.error || 'error'}`}
+              </span>
+            {:else if f.trigger === 'conditions'}
+              <strong>Fired</strong>
+              <span class="hint">· {a.fmtFired(f.fired_at)} · {f.reason}</span>
+            {:else}
+              <strong>{(f.action || '').toUpperCase()}</strong>
+              <span class="hint">
+                · {a.fmtFired(f.fired_at)}
+                {#if f.soc_at_fire != null} · SOC {Math.round(f.soc_at_fire)}%{/if}
+                {#if f.reason} · {f.reason}{/if}
+              </span>
+            {/if}
           </li>
         {/each}
       </ul>

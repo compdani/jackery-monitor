@@ -29,6 +29,8 @@ type siseliRuntime struct {
 	lastPoll  any
 	wake      chan struct{}
 	wakeOnce  sync.Once
+	// loadIntent holds recent Load switch writes per SN.
+	loadIntent map[string]loadIntent
 }
 
 func (r *siseliRuntime) reset() {
@@ -466,42 +468,9 @@ func (s *Server) siseliRoutes(w http.ResponseWriter, r *http.Request, b map[stri
 			fail(w, 400, "value is required")
 			return true
 		}
-		sn, _ := siseli.MakeSN(siseli.PortalIDFromSN(id))
-		rt.mu.Lock()
-		raw := rt.raw[sn]
-		rt.mu.Unlock()
-		if _, cached := raw[key]; !siseli.IsKnownControl(key) && !cached {
-			fail(w, 400, "unknown control key: "+key)
-			return true
-		}
-		c, err := s.siseliCreds()
-		if err != nil || c == nil {
-			fail(w, 400, "Siseli credentials not configured")
-			return true
-		}
-		client, err := s.siseliClient(*c)
+		sn, status, err := s.siseliWriteSetting(r.Context(), id, key, value)
 		if err != nil {
-			fail(w, 400, err.Error())
-			return true
-		}
-		pid := siseli.PortalIDFromSN(sn)
-		if err = client.SetDeviceSetting(r.Context(), pid, key, value, raw); err == nil {
-			var fresh siseli.Values
-			if fresh, err = client.GetDeviceSettings(r.Context(), pid); err == nil && fresh != nil {
-				rt.mu.Lock()
-				rt.raw[sn], rt.settings[sn] = fresh, siseli.NormalizeControls(fresh)
-				if rt.revisions == nil {
-					rt.revisions = map[string]uint64{}
-				}
-				rt.revisions[sn]++
-				rt.mu.Unlock()
-			}
-		}
-		if errors.Is(err, siseli.ErrAuthentication) {
-			fail(w, 401, err.Error())
-			return true
-		} else if err != nil {
-			fail(w, 502, err.Error())
+			fail(w, status, err.Error())
 			return true
 		}
 		rt.mu.Lock()
@@ -596,4 +565,100 @@ func (s *Server) mergeFleetStatus(out map[string]any) {
 	}
 	cloud["devices"], cloud["devices_telemetry"] = unique, tele
 	out["cloud"] = cloud
+}
+
+// siseliWriteSetting writes one portal setting for device id (any Siseli SN
+// form), refreshes the cached settings and returns the canonical SN. The
+// status is the HTTP code that describes a failure.
+func (s *Server) siseliWriteSetting(ctx context.Context, id, key string, value any) (string, int, error) {
+	rt := &s.fleet.siseli
+	sn, _ := siseli.MakeSN(siseli.PortalIDFromSN(id))
+	rt.mu.Lock()
+	raw := rt.raw[sn]
+	rt.mu.Unlock()
+	if _, cached := raw[key]; !siseli.IsKnownControl(key) && !cached {
+		return sn, 400, errors.New("unknown control key: " + key)
+	}
+	c, err := s.siseliCreds()
+	if err != nil || c == nil {
+		return sn, 400, errors.New("Siseli credentials not configured")
+	}
+	client, err := s.siseliClient(*c)
+	if err != nil {
+		return sn, 400, err
+	}
+	pid := siseli.PortalIDFromSN(sn)
+	if err = client.SetDeviceSetting(ctx, pid, key, value, raw); err == nil {
+		var fresh siseli.Values
+		if fresh, err = client.GetDeviceSettings(ctx, pid); err == nil && fresh != nil {
+			rt.mu.Lock()
+			rt.raw[sn], rt.settings[sn] = fresh, siseli.NormalizeControls(fresh)
+			if rt.revisions == nil {
+				rt.revisions = map[string]uint64{}
+			}
+			rt.revisions[sn]++
+			rt.mu.Unlock()
+		}
+	}
+	if errors.Is(err, siseli.ErrAuthentication) {
+		return sn, 401, err
+	} else if err != nil {
+		return sn, 502, err
+	}
+	return sn, 200, nil
+}
+
+// siseliSetLoad switches a Siseli inverter's Load output (LoadSwitchSetting)
+// and records the intent so transfer accounting sees it before the next
+// settings poll.
+func (s *Server) siseliSetLoad(ctx context.Context, sn string, on bool) (int, error) {
+	value := "0"
+	if on {
+		value = "1"
+	}
+	canon, status, err := s.siseliWriteSetting(ctx, sn, "LoadSwitchSetting", value)
+	if err != nil {
+		return status, err
+	}
+	rt := &s.fleet.siseli
+	rt.mu.Lock()
+	if rt.loadIntent == nil {
+		rt.loadIntent = map[string]loadIntent{}
+	}
+	rt.loadIntent[canon] = loadIntent{On: on, TS: time.Now()}
+	rt.mu.Unlock()
+	return 200, nil
+}
+
+type loadIntent struct {
+	On bool
+	TS time.Time
+}
+
+// siseliLoadOn reports whether sn's Load output is on: a write in the last
+// 10 minutes wins over the cached portal setting. ok is false when neither
+// is known.
+func (s *Server) siseliLoadOn(sn string) (on, ok bool) {
+	rt := &s.fleet.siseli
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	if in, found := rt.loadIntent[sn]; found && time.Since(in.TS) < 10*time.Minute {
+		return in.On, true
+	}
+	raw := rt.raw[sn]
+	if raw == nil {
+		return false, false
+	}
+	key := siseli.ResolveSettingKey(raw, "LoadSwitchSetting")
+	v, found := raw[key]
+	if !found {
+		return false, false
+	}
+	switch fmt.Sprint(v) {
+	case "1", "true", "on":
+		return true, true
+	case "0", "false", "off":
+		return false, true
+	}
+	return false, false
 }

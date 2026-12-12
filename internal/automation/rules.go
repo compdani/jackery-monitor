@@ -20,9 +20,22 @@ type Rule struct {
 	Action   string  `json:"action"`
 	Host     string  `json:"kasa_host"`
 	DeviceSN string  `json:"jackery_device_sn"`
+	// General form (optional). When Conditions or Actions are set, the
+	// legacy Operator/Value/Action/Host fields are ignored.
+	Match      string      `json:"match,omitempty"`
+	Conditions []Condition `json:"conditions,omitempty"`
+	Actions    []Action    `json:"actions,omitempty"`
+	CooldownS  float64     `json:"cooldown_s,omitempty"`
 }
 
+// IsLegacy reports whether the rule uses only the original single
+// condition / single plug fields.
+func (r Rule) IsLegacy() bool { return len(r.Conditions) == 0 && len(r.Actions) == 0 }
+
 func (r Rule) Validate() error {
+	if !r.IsLegacy() {
+		return r.Spec().Validate()
+	}
 	if r.Host == "" || (r.Action != "on" && r.Action != "off") {
 		return errors.New("kasa_host and on/off action required")
 	}

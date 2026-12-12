@@ -6,6 +6,8 @@
   import { live } from '$lib/stores/live.svelte';
   import { fmtKwh } from '$lib/format';
   import { savingsLines, type Savings } from '$lib/formatMoney';
+  import EnergyMonths from './energy/EnergyMonths.svelte';
+  import ReportsPanel from './energy/ReportsPanel.svelte';
   import {
     readEnergyBucketS,
     writeEnergyBucketS,
@@ -67,6 +69,23 @@
   let compareSns = new SvelteSet<string>();
   let busy = $state(false);
   let error = $state('');
+
+  let view = $state<'overview' | 'reports'>(
+    typeof location !== 'undefined' && new URLSearchParams(location.search).get('view') === 'reports'
+      ? 'reports'
+      : 'overview',
+  );
+  function setView(v: 'overview' | 'reports') {
+    view = v;
+    try {
+      const u = new URL(location.href);
+      if (v === 'reports') u.searchParams.set('view', 'reports');
+      else u.searchParams.delete('view');
+      history.replaceState(history.state, '', u);
+    } catch {
+      /* ignore */
+    }
+  }
 
   let totals = $state<Record<string, unknown> | undefined>();
   const energy = $derived(totals ?? live.status?.energy as Record<string, unknown> | undefined);
@@ -405,6 +424,14 @@
 </script>
 
 <section class="tab-panel">
+  <div class="range-picker energy-view-toggle" role="tablist" aria-label="Energy view">
+    <button class="range-btn" class:on={view === 'overview'} type="button" role="tab" aria-selected={view === 'overview'} onclick={() => setView('overview')}>Overview</button>
+    <button class="range-btn" class:on={view === 'reports'} type="button" role="tab" aria-selected={view === 'reports'} onclick={() => setView('reports')}>Reports</button>
+  </div>
+  {#if view === 'reports'}
+    <ReportsPanel />
+  {/if}
+  <div hidden={view === 'reports'}>
   <div class="grid energy-grid">
     <section class="card">
       <div class="card-eyebrow"><span>Today</span></div>
@@ -491,6 +518,8 @@
       {/if}
     </section>
   </div>
+
+  <EnergyMonths sn={live.activeDeviceSn()} {currency} />
 
   {#if records.length}
     <section class="card" id="energy-records">
@@ -642,4 +671,5 @@
       </table>
     </div>
   </section>
+</div>
 </section>
