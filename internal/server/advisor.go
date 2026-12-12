@@ -79,11 +79,10 @@ func (s *Server) advisorQuery(sn, name string, args map[string]any) map[string]a
 		}
 		bucket := max(60, requested)
 		hours := min(max(1, int((now-start+3599)/3600)+1), 45*24)
-		minutes, err := s.Store.EnergyMinutes(sn, float64(now-int64(hours)*3600))
+		hist, err := s.energyBuckets(sn, float64(now-int64(hours)*3600), bucket)
 		if err != nil {
 			return map[string]any{"error": err.Error()}
 		}
-		hist := store.EnergyHistory(minutes, float64(now-int64(hours)*3600), bucket)
 		bh := float64(bucket) / 3600
 		out := []map[string]any{}
 		for _, r := range hist {
@@ -120,7 +119,7 @@ func (s *Server) advisorQuery(sn, name string, args map[string]any) map[string]a
 		return capRows(out)
 	case "query_decisions":
 		start, end := parseISO(args["start_iso"]), parseISO(args["end_iso"])
-		history, err := s.smartHistory(sn)
+		history, err := s.smartHistory(sn, float64(start), float64(end), 0)
 		if err != nil {
 			return map[string]any{"error": err.Error()}
 		}
@@ -158,14 +157,13 @@ func (s *Server) advisorQuery(sn, name string, args map[string]any) map[string]a
 		}
 		return capRows(out)
 	case "query_battery_packs":
-		rows, err := s.Store.List("battery_packs", sn, 0, 0)
+		snapshot, err := s.Store.LatestPackSnapshot(sn)
 		if err != nil {
 			return map[string]any{"error": err.Error()}
 		}
 		out := []map[string]any{}
-		if len(rows) > 0 {
-			sort.SliceStable(rows, func(i, j int) bool { return num.FloatFrom(rows[i], "ts") < num.FloatFrom(rows[j], "ts") })
-			items, _ := rows[len(rows)-1]["packs"].([]any)
+		if snapshot != nil {
+			items, _ := snapshot["packs"].([]any)
 			for _, it := range items {
 				if m, ok := it.(map[string]any); ok {
 					c := map[string]any{}
@@ -383,10 +381,12 @@ func (s *Server) advisorBundle(ctx context.Context, sn string) map[string]any {
 		changes = changes[len(changes)-20:]
 	}
 	totals := map[string]any{}
-	if minutes, err := s.Store.EnergyMinutes(sn, float64(now-8*86400)); err == nil {
+	if rows, err := s.Store.EnergyWindowTotals(sn, float64(now), s.tzOffset(), float64(now-8*86400)); err == nil {
+		totals = rows
+	} else if minutes, err := s.Store.EnergyMinutes(sn, float64(now-8*86400)); err == nil {
 		totals = store.EnergyTotals(minutes, float64(now), s.tzOffset())
-		delete(totals, "lifetime")
 	}
+	delete(totals, "lifetime")
 	tunables := map[string]any{}
 	for _, t := range []string{"smart_charge.max_charge_w", "smart_charge.target_sunrise_soc_pct", "smart_charge.max_on_duration_minutes"} {
 		if r, ok := advisor.AllowedTarget(t); ok {

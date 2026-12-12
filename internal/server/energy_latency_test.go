@@ -109,7 +109,7 @@ func TestHistoricalTOUSavingsUsesTimestampTimezone(t *testing.T) {
 	}
 }
 
-func TestStatusKeepsLastGoodEnergyAfterInvalidation(t *testing.T) {
+func TestStatusDropsPreCorrectionEnergyAfterInvalidation(t *testing.T) {
 	s, _ := testServer(t)
 	w := httptest.NewRecorder()
 	s.energyRead(w, httptest.NewRequest("GET", "/api/energy/totals?device_sn=keep", nil))
@@ -117,7 +117,7 @@ func TestStatusKeepsLastGoodEnergyAfterInvalidation(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	s.energyReads.invalidate()
-	if s.statusEnergy("keep") == nil {
-		t.Fatal("last good totals lost")
+	if s.statusEnergy("keep") != nil {
+		t.Fatal("pre-correction totals retained")
 	}
 }

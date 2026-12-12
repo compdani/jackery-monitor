@@ -25,7 +25,7 @@ func (s *Store) rawEnergyNeighbor(sn string, ts float64, before bool) (map[strin
 	var rows []struct {
 		Payload string `db:"payload"`
 	}
-	err := s.App.DB().NewQuery(`SELECT payload FROM samples WHERE device_sn={:sn} AND ts ` + op + ` {:ts}
+	err := s.query(`SELECT payload FROM samples WHERE device_sn={:sn} AND ts ` + op + ` {:ts}
  AND ts >= {:min} AND ts <= {:max}
  AND json_extract(payload,'$.bucket') IS NULL
  AND coalesce(json_extract(payload,'$._energy_kind'),'') NOT IN ('aggregate','portal_solar')

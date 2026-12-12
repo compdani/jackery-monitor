@@ -2,6 +2,7 @@
   // Calendar-month totals for the active device: a month picker for the
   // headline card and a table of the last 12 months. Loaded on demand (not
   // on the totals poll).
+  import { onDestroy } from 'svelte';
   import { scrollFade } from '$lib/actions/scrollFade';
   import { api } from '$lib/api';
   import { fmtKwh } from '$lib/format';
@@ -26,32 +27,41 @@
   let error = $state('');
   let loading = $state(false);
   let lastSn = '';
+  let retry: ReturnType<typeof setTimeout> | undefined;
 
   async function load(device: string) {
+    clearTimeout(retry);
     loading = true;
     error = '';
     try {
       const r = await api<{ months?: Month[]; building?: boolean }>(
         `/energy/totals?device_sn=${encodeURIComponent(device)}&months=12`,
       );
+      if (device !== lastSn) return;
       if (r.building) {
         error = 'Preparing energy history…';
+        retry = setTimeout(() => load(device), 1500);
         return;
       }
       months = r.months || [];
       if (!months.some((m) => m.month === selected)) selected = months[0]?.month || '';
     } catch (err) {
-      error = err instanceof Error ? err.message : 'Could not load months';
+      if (device === lastSn) error = err instanceof Error ? err.message : 'Could not load months';
     } finally {
-      loading = false;
+      if (device === lastSn) loading = false;
     }
   }
 
   $effect(() => {
     if (sn && sn !== lastSn) {
       lastSn = sn;
+      months = [];
       load(sn);
     }
+  });
+  onDestroy(() => {
+    lastSn = '';
+    clearTimeout(retry);
   });
 
   /** Months before the monitor was installed have no readings at all. */

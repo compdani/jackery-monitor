@@ -81,8 +81,12 @@ export default function EnergyScreen() {
   const [dRange, setDRange] = useState("90");
 
   const loadGeneration = useRef(0);
+  const historyRetry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const historyByDevice = useRef(new Map<string, HistPoint[]>());
+  const [preparingHistory, setPreparingHistory] = useState(false);
   const load = useCallback(async () => {
     const generation = ++loadGeneration.current;
+    clearTimeout(historyRetry.current);
     const viewed = activeSn();
     const current = () => generation === loadGeneration.current && viewed === activeSn();
     let list: EnergyTotals[] = [];
@@ -102,11 +106,21 @@ export default function EnergyScreen() {
     try {
       const results = await Promise.all(
         fetchSns.map(async (sn) => {
-          const h = (await endpoints.energyHistory(Number(hours), sn, energyBucketS)) as { history?: HistPoint[] };
-          return h.history || [];
+          const h = (await endpoints.energyHistory(Number(hours), sn, energyBucketS)) as { history?: HistPoint[]; building?: boolean };
+          const key = `${hours}|${energyBucketS}|${sn}`;
+          if (h.building) return { building: true, history: historyByDevice.current.get(key) || [] };
+          const history = h.history || [];
+          if (current()) historyByDevice.current.set(key, history);
+          return { building: false, history };
         }),
       );
-      if (current()) setHist(results.length > 1 ? mergeHistories(results) : results[0] || []);
+      if (current()) {
+        const building = results.some(result => result.building);
+        setPreparingHistory(building);
+        const histories = results.map(result => result.history);
+        if (!building || histories.some(history => history.length)) setHist(histories.length > 1 ? mergeHistories(histories) : histories[0] || []);
+        if (building) historyRetry.current = setTimeout(() => { if (current()) void load(); }, 1500);
+      }
     } catch {
       if (current()) setHist([]);
     }
@@ -125,7 +139,7 @@ export default function EnergyScreen() {
   useEffect(() => {
     if (!focused) { resetRealtimeQueries(); return; }
     void load();
-    return () => { ++loadGeneration.current; };
+    return () => { ++loadGeneration.current; clearTimeout(historyRetry.current); };
   }, [load, energyRevision, focused]);
 
   const filteredDaily = useMemo(() => {
@@ -195,6 +209,7 @@ export default function EnergyScreen() {
 
       <Card>
         <Eyebrow>Energy history</Eyebrow>
+        {preparingHistory && <Hint>Preparing history…</Hint>}
         {showDevicePicker ? (
           <Segmented
             options={[

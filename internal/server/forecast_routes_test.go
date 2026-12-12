@@ -443,7 +443,7 @@ func TestSmartAnalyticsIncludesModeReasonAndBaseline(t *testing.T) {
 	if row["mode"] != "test" || row["action"] != "off" || !strings.Contains(row["reason"].(string), "coasting") || row["baseline_predicted_sunrise_soc_pct"] != 42.5 {
 		t.Fatal(row)
 	}
-	listed, err := s.smartHistory("SN-D")
+	listed, err := s.smartHistory("SN-D", 0, 0, 0)
 	if err != nil || len(listed) != 1 || listed[0]["baseline_predicted_sunrise_soc_pct"] != 42.5 {
 		t.Fatal(listed, err)
 	}

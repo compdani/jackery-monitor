@@ -48,9 +48,9 @@ func contains(list []string, v string) bool {
 	}
 	return false
 }
-func IsWriteTool(name string) bool    { return contains(catalog.Write, name) }
-func IsReadTool(name string) bool     { return contains(catalog.Read, name) }
-func AllowedMIME(mime string) bool    { return contains(catalog.MIME, mime) }
+func IsWriteTool(name string) bool { return contains(catalog.Write, name) }
+func IsReadTool(name string) bool  { return contains(catalog.Read, name) }
+func AllowedMIME(mime string) bool { return contains(catalog.MIME, mime) }
 func NeedsApproval(name string, args map[string]any) bool {
 	if !IsWriteTool(name) {
 		return false

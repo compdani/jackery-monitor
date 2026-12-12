@@ -12,7 +12,13 @@ expected source cadence to avoid treating an ordinary Siseli poll as an outage.
 Siseli production has half-hour precision; its uniform minute distribution is an
 allocation for charting, not a claim of measured minute-level production.
 
-`energy_minutes` is a rebuildable, numeric materialization used for statistics.
+`energy_minutes` is a rebuildable, numeric materialization used for statistics,
+Energy history and the six-hour Live chart. History buckets use indexed SQL
+aggregation with exact `since` filtering, integer timestamp alignment, nullable
+SOC and averages that ignore missing telemetry. Hourly forecast history shares
+that query. AI sample, totals and daily tools, charge-decision details and
+solar-charge balance evidence also read numeric minutes. Solar-charge control
+falls back to raw samples while rollups are building, preserving plug decisions.
 Sample writes atomically mark their affected range dirty in `settings`, including
 neighboring raw observations even when polls are more than half an hour apart. The next
 reconciliation rebuilds that range and clears its marker in the same transaction.
@@ -33,11 +39,34 @@ small numeric summaries rather than full telemetry payloads. The view is not its
 
 `EnergyLoop` runs after the server starts and warms device-specific totals.
 REST requests share its response cache and coalesce identical concurrent requests.
-Responses refresh at most every 30 seconds; corrections invalidate them explicitly.
-The SSE-driven snapshot reads these cached totals and a separate 30-second six-hour history
-cache. A snapshot refresh never triggers a lifetime reconstruction. Energy-tab
-refreshes have request-generation guards so late responses cannot replace a newly
-selected device or range.
+Responses stay fresh for 30 seconds, then serve the last successful value while
+one background refresh runs. HTTP reads wait on a cold cache or when the last
+success is older than five minutes. Refreshes use a separate, two-minute context
+and stop at server shutdown; request cancellation only stops that request waiting.
+Corrections invalidate both energy and live-history caches, and obsolete
+in-flight results cannot repopulate them or publish old totals.
+The SSE publisher reads available query results and schedules missing/expired work
+without waiting, even on cold caches. The six-hour history cache also refreshes
+per device in the background without holding its mutex during SQL or raw fallback
+reads. Completion wakes the publisher. Failed refreshes back off before retrying.
+Energy-tab refreshes retain request-generation guards and existing chart series;
+HTTP 202 displays “Preparing history” and retries shortly. In comparisons, a
+preparing device retains its own previous series while other devices update.
+
+`pack_minutes` stores each minute's last snapshot timestamp, summed reported pack
+SOC and count of packs reporting SOC. Its locked collection has unique
+`(device_sn, minute)` and timestamp lookup indexes. Battery-pack writes recompute
+that minute in the same transaction from all rows at the snapshot timestamp, so
+legacy per-pack imports merge correctly and repeat imports do not add twice.
+`PackMinutesLoop` backfills existing packs in resumable six-hour transactions, including
+devices with pack history but no metadata record, without delaying energy totals. Writes during backfill use the
+same recomputation, including writes before the saved cursor. Until a device's
+backfill is complete, chart SOC weighting reads raw pack snapshots. Afterwards it
+reads numeric snapshots, using the nearest within 30 minutes, capacity weighting
+and a 0–100 clamp. The pack API, AI pack query, pack count and solar balancing all
+share an indexed latest-snapshot query that merges legacy rows at the newest ts.
+No raw data is deleted and no retention boundary or permanent daily archive is
+introduced by these changes.
 
 The rollup migration creates empty collections and their indexes. It does not
 reindex the historical samples table or build rollups during migration. Initial
@@ -104,7 +133,7 @@ energy screen clears its queries. At most 16 allowlisted energy queries and one
 view are accepted per connection. Client-side overflow uses HTTP without evicting
 active subscriptions; invalid parameters are never subscribed. Adding queries
 resends their initial results without resending unchanged status/history. The server uses the same coalesced HTTP response
-cache internally, so energy freshness still follows its 30-second refresh bound.
+cache internally, including its 30-second freshness window and background refresh.
 
 `monitor.events` carries sanitized automation-firing, alert and Kasa-update events.
 Older invalidation clients can still use `monitor.fleet` and

@@ -41,6 +41,7 @@
   };
 
   type HistorySeries = {
+    building?: boolean;
     device_sn: string;
     name: string;
     history: EnergyChartPoint[];
@@ -93,6 +94,8 @@
   const energy = $derived(totals ?? live.status?.energy as Record<string, unknown> | undefined);
   let totalsRequest = 0;
   let preparingHistory = $state(false);
+  let preparingChart = $state(false);
+  let historyRetry: ReturnType<typeof setTimeout> | undefined;
   async function loadTotals() {
     const request = ++totalsRequest;
     const sn = live.activeDeviceSn();
@@ -258,6 +261,7 @@
   let dailyRequest = 0;
   async function loadHistory() {
     const request = ++historyRequest;
+    clearTimeout(historyRetry);
     const requestedHours = hours;
     busy = true;
     error = '';
@@ -279,10 +283,15 @@
             device_sn: sn,
           });
           try {
-            const j = await api<{ history?: EnergyChartPoint[]; bucket_s?: number }>(
+            const j = await api<{ history?: EnergyChartPoint[]; bucket_s?: number; building?: boolean }>(
               `/energy/history?${q}`,
             );
+            if (j.building) {
+              const previous = historyPayload?.series.find(series => series.device_sn === sn);
+              return { ...(previous ?? { device_sn: sn, name: deviceName(sn), history: [] }), building: true };
+            }
             return {
+              building: false,
               device_sn: sn,
               name: deviceName(sn),
               history: j.history || [],
@@ -293,7 +302,11 @@
           }
         }),
       );
-      if (request === historyRequest) historyPayload = { hours: requestedHours, series: results };
+      if (request === historyRequest) {
+        preparingChart = results.some(result => 'building' in result && result.building);
+        historyPayload = { hours: requestedHours, series: results };
+        if (preparingChart) historyRetry = setTimeout(() => { void loadHistory(); }, 1500);
+      }
     } catch (err) {
       if (request === historyRequest) {
         error = err instanceof Error ? err.message : 'Failed to load history';
@@ -347,6 +360,7 @@
       resetRealtimeQueries();
       offEnergy();
       clearInterval(refreshTimer);
+      clearTimeout(historyRetry);
       unsubscribe();
       ++historyRequest; ++dailyRequest; ++totalsRequest;
     };
@@ -542,7 +556,7 @@
     </section>
   {/if}
 
-  {#if preparingHistory && !energy?.lifetime}<p class="muted">Preparing energy history…</p>{/if}
+  {#if preparingChart || (preparingHistory && !energy?.lifetime)}<p class="muted">Preparing history…</p>{/if}
   <section class="card">
     <div class="card-header">
       <h2>Energy history</h2>

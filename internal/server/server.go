@@ -50,6 +50,7 @@ type Server struct {
 	live          liveState // active cloud snapshot + cached device rows
 	realtime      realtimeState
 	energyReads   energyReadCache
+	energyWork    energyWorkers
 	liveHistories liveHistoryCache
 	actions       actionArbiter
 	fleet         fleetRuntime
@@ -82,6 +83,10 @@ type FleetIO struct {
 
 func (s *Server) Register(e *core.ServeEvent) {
 	s.registerRealtime()
+	e.App.OnTerminate().BindFunc(func(te *core.TerminateEvent) error {
+		s.controllers.runs.stop(5 * time.Second)
+		return te.Next()
+	})
 	// Intercept legacy API paths before PocketBase's collection-specific
 	// middleware. /api/settings is shared with PocketBase and must not be
 	// registered twice in Go's ServeMux.

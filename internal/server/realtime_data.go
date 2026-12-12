@@ -153,7 +153,7 @@ func (s *Server) pushRealtimeData(ctx context.Context) {
 					req, _ := http.NewRequestWithContext(ctx, "GET", path, nil)
 					req.AddCookie(&http.Cookie{Name: "view_device_id", Value: view})
 					response := &energyResponse{header: make(http.Header)}
-					s.energy(response, req)
+					s.energyReadAvailable(response, req)
 					if response.status != 200 {
 						continue
 					} // retain last good while preparing

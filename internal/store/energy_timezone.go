@@ -17,7 +17,7 @@ func (s *Store) zonedEnergySummary(sn string, since float64) ([]energySummary, e
 	var rows []energySummary
 	query := `SELECT min(ts) AS ts,` + summaryColumns + `,max(solar_w) AS peak_solar_w,max(output_w) AS peak_output_w,min(CASE WHEN has_soc THEN soc END) AS min_soc,max(CASE WHEN has_soc THEN soc END) AS max_soc
  FROM energy_minutes WHERE device_sn={:sn} AND ts>={:since} GROUP BY cast(ts/900 AS INTEGER) ORDER BY ts`
-	err := s.App.DB().NewQuery(query).Bind(dbx.Params{"sn": sn, "since": since}).All(&rows)
+	err := s.query(query).Bind(dbx.Params{"sn": sn, "since": since}).All(&rows)
 	return rows, err
 }
 func (s *Store) EnergySummaryAtLocation(sn string, since float64, loc *time.Location) ([]map[string]any, error) {

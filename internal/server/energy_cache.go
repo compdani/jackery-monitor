@@ -2,24 +2,39 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/pocketbase/pocketbase/core"
 )
 
-// Coalesce simultaneous dashboard reads and keep computed responses for 30s.
-// No upstream calls or lifetime history scans run in the WebSocket path.
+const energyFreshFor = 30 * time.Second
+const energyMaxStale = 5 * time.Minute
+
 type energyReadCache struct {
 	mu         sync.Mutex
 	entries    map[string]*energyReadEntry
 	lastTotals map[string][]byte
+	generation uint64
 }
 type energyReadEntry struct {
-	ready   chan struct{}
 	expires time.Time
-	status  int
-	header  http.Header
-	body    []byte
+	at      time.Time
+	value   *energyValue
+	failure *energyValue
+	flight  *energyFlight
+}
+type energyValue struct {
+	status int
+	header http.Header
+	body   []byte
+}
+type energyFlight struct {
+	done       chan struct{}
+	value      *energyValue
+	generation uint64
 }
 type energyResponse struct {
 	header http.Header
@@ -36,87 +51,191 @@ func (w *energyResponse) Write(b []byte) (int, error) {
 	return w.Buffer.Write(b)
 }
 
-func (s *Server) energyRead(w http.ResponseWriter, r *http.Request) bool {
-	sn := s.energySerial(r, nil)
-	key := r.URL.Path + "?" + r.URL.Query().Encode() + "|" + sn
-	cache := &s.energyReads
-	cache.mu.Lock()
-	if cache.entries == nil {
-		cache.entries = map[string]*energyReadEntry{}
+// Workers outlive an individual HTTP request, but not the server. The wait
+// group also lets shutdown finish active transactions before closing SQLite.
+type energyWorkers struct {
+	once    sync.Once
+	mu      sync.Mutex
+	ctx     context.Context
+	cancel  context.CancelFunc
+	wg      sync.WaitGroup
+	stopped bool
+}
+
+func (s *Server) initEnergyWorkers() {
+	s.energyWork.once.Do(func() {
+		s.energyWork.ctx, s.energyWork.cancel = context.WithCancel(context.Background())
+		s.Store.App.OnTerminate().BindFunc(func(e *core.TerminateEvent) error { s.stopEnergyWorkers(); return e.Next() })
+	})
+}
+func (s *Server) stopEnergyWorkers() {
+	s.initEnergyWorkers()
+	c := &s.energyWork
+	c.mu.Lock()
+	c.stopped = true
+	c.cancel()
+	c.mu.Unlock()
+	c.wg.Wait()
+}
+func (s *Server) startEnergyWork(work func(context.Context)) bool {
+	s.initEnergyWorkers()
+	c := &s.energyWork
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.stopped {
+		return false
 	}
-	entry := cache.entries[key]
-	leader := entry == nil || (!entry.expires.IsZero() && time.Now().After(entry.expires))
-	if leader {
-		for k, v := range cache.entries {
-			if !v.expires.IsZero() && time.Now().After(v.expires) {
-				delete(cache.entries, k)
-			}
-		}
-		old := entry
-		entry = &energyReadEntry{ready: make(chan struct{}), status: 500, header: make(http.Header)}
-		if old != nil {
-			entry.body = old.body
-			entry.header = old.header
-			entry.status = old.status
-		}
-		cache.entries[key] = entry
-	}
-	cache.mu.Unlock()
-	if leader {
-		published := false
-		defer func() {
-			if !published {
-				close(entry.ready)
-			}
-		}()
-		response := &energyResponse{header: make(http.Header)}
-		// Resolve once; this also pins the viewed serial if selection changes.
-		copy := r.Clone(r.Context())
-		urlCopy := *r.URL
-		copy.URL = &urlCopy
-		query := copy.URL.Query()
-		if sn != "" {
-			query.Set("device_sn", sn)
-		}
-		copy.URL.RawQuery = query.Encode()
-		s.energyReadNow(response, copy)
-		cache.mu.Lock()
-		entry.status, entry.header, entry.body = response.status, response.header, response.Bytes()
-		entry.expires = time.Now().Add(30 * time.Second)
-		if entry.status == http.StatusOK && r.URL.Path == "/api/energy/totals" {
-			if cache.lastTotals == nil {
-				cache.lastTotals = map[string][]byte{}
-			}
-			cache.lastTotals[sn] = entry.body
-		}
-		if entry.status != http.StatusOK || sn == "" {
-			delete(cache.entries, key)
-		}
-		cache.mu.Unlock()
-		close(entry.ready)
-		published = true
-		if entry.status == 200 && r.URL.Path == "/api/energy/totals" {
-			s.publishEnergy(sn, entry.body)
-		}
-	} else {
-		select {
-		case <-entry.ready:
-		case <-r.Context().Done():
-			return true
-		}
-	}
-	for key, values := range entry.header {
-		for _, value := range values {
-			w.Header().Add(key, value)
-		}
-	}
-	w.WriteHeader(entry.status)
-	_, _ = w.Write(entry.body)
+	c.wg.Add(1)
+	go func() {
+		defer c.wg.Done()
+		ctx, cancel := context.WithTimeout(c.ctx, 2*time.Minute)
+		defer cancel()
+		work(ctx)
+	}()
 	return true
 }
 
+func (s *Server) energyRead(w http.ResponseWriter, r *http.Request) bool {
+	return s.readEnergy(w, r, false)
+}
+
+// Realtime always uses available data, including on a cold cache.
+func (s *Server) energyReadAvailable(w http.ResponseWriter, r *http.Request) bool {
+	if r.URL.Path == "/api/energy/devices" || r.URL.Path == "/api/devices" {
+		return s.energy(w, r)
+	}
+	return s.readEnergy(w, r, true)
+}
+func (s *Server) readEnergy(w http.ResponseWriter, r *http.Request, available bool) bool {
+	sn := s.energySerial(r, nil)
+	key := r.URL.Path + "?" + r.URL.Query().Encode() + "|" + sn
+	c := &s.energyReads
+	for {
+		c.mu.Lock()
+		if c.entries == nil {
+			c.entries = map[string]*energyReadEntry{}
+		}
+		entry := c.entries[key]
+		if entry == nil {
+			// Drop idle ranges and devices; active ones refresh well within this.
+			for k, e := range c.entries {
+				if e.flight == nil && time.Since(e.expires) > energyMaxStale {
+					delete(c.entries, k)
+				}
+			}
+			entry = &energyReadEntry{}
+			c.entries[key] = entry
+		}
+		now := time.Now()
+		if entry.flight == nil && (entry.expires.IsZero() || now.After(entry.expires) || (!available && entry.value == nil && entry.failure != nil && entry.failure.status == http.StatusAccepted)) {
+			flight := &energyFlight{done: make(chan struct{}), generation: c.generation}
+			entry.flight = flight
+			copy := r.Clone(context.Background())
+			u := *r.URL
+			copy.URL = &u
+			q := u.Query()
+			if sn != "" {
+				q.Set("device_sn", sn)
+			}
+			copy.URL.RawQuery = q.Encode()
+			if !s.startEnergyWork(func(ctx context.Context) {
+				response := &energyResponse{header: make(http.Header)}
+				s.energyReadNow(response, copy.WithContext(ctx))
+				value := &energyValue{status: response.status, header: response.header, body: append([]byte(nil), response.Bytes()...)}
+				if ctx.Err() != nil {
+					value = &energyValue{status: http.StatusServiceUnavailable}
+				}
+				c.mu.Lock()
+				flight.value = value
+				valid := c.generation == flight.generation && c.entries[key] == entry
+				if valid {
+					entry.flight = nil
+					if value.status == http.StatusOK {
+						entry.value = value
+						entry.at = time.Now()
+						entry.expires = entry.at.Add(energyFreshFor)
+					} else {
+						// Last good data remains usable to realtime and within the HTTP stale cap.
+						// Backoff failed refreshes so repeated status ticks cannot pile up work.
+						entry.expires = time.Now().Add(time.Second)
+						entry.failure = value
+
+					}
+					// Only the plain totals are pushed; a ?months=N body is a larger,
+					// on-demand variant of the same path.
+					if value.status == http.StatusOK && copy.URL.Path == "/api/energy/totals" && q.Get("months") == "" {
+						if c.lastTotals == nil {
+							c.lastTotals = map[string][]byte{}
+						}
+						c.lastTotals[sn] = value.body
+						s.publishEnergy(sn, value.body)
+					}
+				}
+				close(flight.done)
+				c.mu.Unlock()
+				if valid {
+					s.wakeRealtime()
+				}
+			}) {
+				entry.flight = nil
+				flight.value = &energyValue{status: http.StatusServiceUnavailable}
+				entry.failure = flight.value
+				entry.expires = now.Add(time.Second)
+				close(flight.done)
+			}
+		}
+		flight := entry.flight
+		value := entry.value
+		if value != nil && (available || now.Sub(entry.at) <= energyMaxStale) {
+			c.mu.Unlock()
+			return writeEnergyValue(w, value)
+		}
+		if available {
+			c.mu.Unlock()
+			w.WriteHeader(http.StatusAccepted)
+			return true
+		}
+		if flight == nil {
+			// A failed refresh has a short retry backoff. Never serve data beyond
+			// the HTTP stale cap, even when that refresh failed.
+			failure := entry.failure
+			c.mu.Unlock()
+			return writeEnergyValue(w, failure)
+		}
+		c.mu.Unlock()
+		select {
+		case <-r.Context().Done():
+			return true
+		case <-flight.done:
+		}
+		c.mu.Lock()
+		valid := c.generation == flight.generation
+		value = flight.value
+		c.mu.Unlock()
+		if valid {
+			return writeEnergyValue(w, value)
+		}
+		// Invalidated in-flight data is discarded, even for its original waiters.
+	}
+}
+func writeEnergyValue(w http.ResponseWriter, value *energyValue) bool {
+	if value == nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return true
+	}
+	for k, vs := range value.header {
+		for _, v := range vs {
+			w.Header().Add(k, v)
+		}
+	}
+	w.WriteHeader(value.status)
+	_, _ = w.Write(value.body)
+	return true
+}
 func (c *energyReadCache) invalidate() {
 	c.mu.Lock()
+	c.generation++
 	c.entries = nil
+	c.lastTotals = nil
 	c.mu.Unlock()
 }

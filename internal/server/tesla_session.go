@@ -12,6 +12,7 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/compdani/jackery-monitor/internal/store"
@@ -28,6 +29,9 @@ type teslaSession struct {
 	EndReason string   `json:"end_reason,omitempty"`
 	EntryID   string   `json:"entry_id,omitempty"`
 }
+
+// ownsRule reports whether the session is running and ends with rule id.
+func (t teslaSession) ownsRule(id string) bool { return t.Active && slices.Contains(t.RuleIDs, id) }
 
 func (s *Server) teslaSession() teslaSession {
 	var t teslaSession
@@ -120,22 +124,15 @@ func (s *Server) endTeslaSession(ctx context.Context, reason string, readCar boo
 // teslaSessionRuleFired ends the session when one of its rules has fired
 // and finished its steps.
 func (s *Server) teslaSessionRuleFired(ctx context.Context, ruleID string) {
-	t := s.teslaSession()
-	if !t.Active {
+	if !s.teslaSession().ownsRule(ruleID) {
 		return
 	}
-	for _, id := range t.RuleIDs {
-		if id != ruleID {
-			continue
-		}
-		name := ruleID
-		if row, err := s.Store.Get("automation_rules", ruleID); err == nil && str(row, "name") != "" {
-			name = str(row, "name")
-		}
-		if _, err := s.endTeslaSession(ctx, "ended by rule: "+name, true); err != nil {
-			s.Store.App.Logger().Warn("end tesla session", "error", err)
-		}
-		return
+	name := ruleID
+	if row, err := s.Store.Get("automation_rules", ruleID); err == nil && str(row, "name") != "" {
+		name = str(row, "name")
+	}
+	if _, err := s.endTeslaSession(ctx, "ended by rule: "+name, true); err != nil {
+		s.Store.App.Logger().Warn("end tesla session", "error", err)
 	}
 }
 

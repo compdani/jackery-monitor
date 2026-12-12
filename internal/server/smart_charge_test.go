@@ -101,7 +101,7 @@ func TestSmartLiveFallbackReconcilesAndDryRunDoesNotWrite(t *testing.T) {
 	if e != nil || p == nil || p.Action != "off" || f.reads != 0 {
 		t.Fatal(p, e, f.reads)
 	}
-	rows, e := s.smartHistory("sn")
+	rows, e := s.smartHistory("sn", 0, 0, 0)
 	if e != nil || len(rows) != 0 {
 		t.Fatal(rows, e)
 	}
@@ -109,7 +109,7 @@ func TestSmartLiveFallbackReconcilesAndDryRunDoesNotWrite(t *testing.T) {
 	if e != nil || p.Action != "off" || f.reads != 1 || len(f.hosts) != 1 {
 		t.Fatal(p, e, f)
 	}
-	rows, e = s.smartHistory("sn")
+	rows, e = s.smartHistory("sn", 0, 0, 0)
 	if e != nil || len(rows) != 1 || rows[0]["executed"] != true {
 		t.Fatal(rows, e)
 	}
@@ -132,7 +132,7 @@ func TestSmartStatusAndReadOnlyEvaluateHTTP(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	rows, e := s.smartHistory("sn")
+	rows, e := s.smartHistory("sn", 0, 0, 0)
 	if e != nil || len(rows) != 0 {
 		t.Fatal(rows, e)
 	}

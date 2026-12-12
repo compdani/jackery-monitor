@@ -91,7 +91,7 @@
     {/if}
   </div>
   <p class="hint">
-    Tell the app where the Tesla is plugged in. It stops charging before a battery drops below its floor, then switches the port off after a delay.
+    Tell the app where the Tesla is plugged in. It stops charging before a battery drops below its floor, then switches the port off after a delay. If the car can’t be told to stop, the port is switched off right away.
   </p>
   <form onsubmit={save}>
     <div class="settings-row">

@@ -11,7 +11,6 @@ import (
 
 	"github.com/compdani/jackery-monitor/internal/ecoflow"
 	"github.com/compdani/jackery-monitor/internal/forecast"
-	"github.com/compdani/jackery-monitor/internal/store"
 )
 
 // assistantCall is one tool invocation: the resolved device, the clock and
@@ -130,11 +129,10 @@ func (s *Server) toolLoadSchedule(_ context.Context, c assistantCall) (any, erro
 }
 
 func (s *Server) toolEnergyTotals(_ context.Context, c assistantCall) (any, error) {
-	minutes, err := s.Store.EnergyMinutes(c.sn, 0)
+	t, err := s.Store.EnergyWindowTotals(c.sn, float64(c.now), s.tzOffset(), 0)
 	if err != nil {
 		return nil, err
 	}
-	t := store.EnergyTotals(minutes, float64(c.now), s.tzOffset())
 	t["device_sn"] = c.sn
 	return t, nil
 }
@@ -153,8 +151,8 @@ func (s *Server) toolChargeStatus(_ context.Context, c assistantCall) (any, erro
 	}
 	smart, _ := s.smartConfig(c.sn)
 	solar, _ := s.solarConfig(c.sn)
-	history, _ := s.smartHistory(c.sn)
-	return map[string]any{"device_sn": c.sn, "smart_charge": smart, "solar_charge": solar, "recent_smart_decisions": history[:min(10, len(history))]}, nil
+	history, _ := s.smartHistory(c.sn, 0, 0, 10)
+	return map[string]any{"device_sn": c.sn, "smart_charge": smart, "solar_charge": solar, "recent_smart_decisions": history}, nil
 }
 
 // toolAdvisorQuery binds one of the advisor's query tools by name.
@@ -177,11 +175,11 @@ func (s *Server) toolEnergyDaily(_ context.Context, c assistantCall) (any, error
 	if v, ok := num.Parse(c.args["days"]); ok {
 		days = max(1, min(365, int(v)))
 	}
-	minutes, err := s.Store.EnergyMinutes(c.sn, float64(c.now-int64(days)*86400))
+	daily, err := s.Store.EnergyDailySummary(c.sn, float64(c.now-int64(days)*86400), s.tzOffset())
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"device_sn": c.sn, "days": days, "tz_offset_s": s.tzOffset(), "daily": store.EnergyDaily(minutes, s.tzOffset())}, nil
+	return map[string]any{"device_sn": c.sn, "days": days, "tz_offset_s": s.tzOffset(), "daily": daily}, nil
 }
 
 func (s *Server) toolDailySummary(_ context.Context, c assistantCall) (any, error) {

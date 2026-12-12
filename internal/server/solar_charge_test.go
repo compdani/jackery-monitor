@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/compdani/jackery-monitor/internal/automation"
+	"reflect"
 	"testing"
 )
 
@@ -122,5 +123,41 @@ func TestSolarFailedIntentAndNoLoadCooldown(t *testing.T) {
 	st, e = s.solarState("sn")
 	if e != nil || st.On || st.Cooldown != float64(now+900) || st.Pending {
 		t.Fatal(st, e)
+	}
+}
+
+func TestSolarBalanceBuildingFallbackAndLegacySpread(t *testing.T) {
+	s, _ := testServer(t)
+	sn := "balance"
+	const start = 1794700800.0
+	now := int64(start + 4*86400)
+	for i, pct := range []float64{20, 99, 40, 40} {
+		ts := start + float64(i)*86400
+		if err := s.Store.Put("samples", fmt.Sprint(i), sn, map[string]any{"ts": ts, "bucket": ts, "last_battery_pct": pct}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, pct := range []float64{20, 80} {
+		if err := s.Store.Put("battery_packs", fmt.Sprintf("p%d", i), sn, map[string]any{"ts": float64(now), "packs": []any{map[string]any{"rb": pct}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := automation.NormalizeSolarSettings(map[string]any{"balance_every_days": 365, "balance_target_main_pct": 95})
+	building := automation.SolarInput{}
+	st := automation.SolarState{}
+	if err := s.solarBalanceInputs(&building, &st, sn, cfg, solarObservation{}, now); err != nil {
+		t.Fatal(err)
+	}
+	if building.DaysSinceFull == nil || *building.DaysSinceFull != 3 || building.Spread == nil || *building.Spread != 60 {
+		t.Fatal(building)
+	}
+	finishServerEnergyBuild(t, s, sn)
+	ready := automation.SolarInput{}
+	st = automation.SolarState{}
+	if err := s.solarBalanceInputs(&ready, &st, sn, cfg, solarObservation{}, now); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(building, ready) {
+		t.Fatal("building changed controller inputs", building, ready)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/compdani/jackery-monitor/internal/automation"
+	"github.com/compdani/jackery-monitor/internal/store"
 )
 
 // chargeController is the per-device scaffolding smart-charge and
@@ -143,16 +144,11 @@ func (c chargeController[C]) loop(ctx context.Context, s *Server, tick func(cont
 }
 
 // history lists sn's decisions from this controller (every device's when sn
-// is ""), newest first. Rows read before a storage error are returned with it.
-func (c chargeController[C]) history(s *Server, sn string) ([]map[string]any, error) {
-	rows, err := s.Store.List("automation_decisions", sn, 0, 0)
-	out := []map[string]any{}
-	for _, r := range rows {
-		if r["controller"] == c.key || r["_legacy_table"] == c.legacyTable {
-			out = append(out, r)
-		}
-	}
-	sort.Slice(out, func(i, j int) bool {
+// is ""), newest first, made in [since, until) (until 0: no end). limit 0
+// returns them all.
+func (c chargeController[C]) history(s *Server, sn string, since, until float64, limit int) ([]map[string]any, error) {
+	out, err := s.Store.Decisions(store.DecisionFilter{DeviceSN: sn, Controller: c.key, LegacyTable: c.legacyTable, Since: since, Until: until, Limit: limit})
+	sort.SliceStable(out, func(i, j int) bool {
 		return num.FloatFrom(out[i], "decided_at") > num.FloatFrom(out[j], "decided_at")
 	})
 	return out, err

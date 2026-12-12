@@ -213,8 +213,10 @@ func (s *Server) evaluateRuleSet(ctx context.Context, sn string, filter func(aut
 				}
 			}
 			persist()
-			if err == nil {
-				go s.teslaSessionRuleFired(context.WithoutCancel(ctx), rule.ID)
+			if err == nil && s.teslaSession().ownsRule(rule.ID) {
+				s.controllers.runs.start(context.WithoutCancel(ctx), "tesla_session:"+rule.ID, func(rctx context.Context) {
+					s.teslaSessionRuleFired(rctx, rule.ID)
+				})
 			}
 			continue
 		}
@@ -228,7 +230,10 @@ func (s *Server) fireRule(ctx context.Context, rule automation.Rule, spec automa
 	meta := sequenceMeta{controller: "rule", id: rule.ID, name: rule.Name, deviceSN: sn, reason: spec.Summary()}
 	started := s.controllers.runs.start(context.WithoutCancel(ctx), rule.ID, func(rctx context.Context) {
 		err := s.runSequence(rctx, "rule", meta, spec.Actions)
-		defer s.teslaSessionRuleFired(rctx, rule.ID)
+		// A shutdown interrupts the steps; the session and its rules stay armed.
+		if err == nil || !s.controllers.runs.stopping() {
+			defer s.teslaSessionRuleFired(rctx, rule.ID)
+		}
 		s.controllers.mu.Lock()
 		defer s.controllers.mu.Unlock()
 		cur, gerr := s.Store.Get("automation_rules", rule.ID)

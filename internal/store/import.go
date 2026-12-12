@@ -12,6 +12,7 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"io"
+	"math"
 	_ "modernc.org/sqlite"
 	"net/url"
 	"os"
@@ -283,6 +284,13 @@ func (s *Store) ImportHistory(ctx context.Context, path string, opt HistoryImpor
 				for _, record := range oldByIdentity[key] {
 					if err := app.Delete(record); err != nil {
 						return err
+					}
+					if spec.collection == "battery_packs" {
+						// The duplicate was still counted when its replacement was written.
+						minute := math.Floor(record.GetFloat("ts")/60) * 60
+						if err := st.rebuildPackMinutes(record.GetString("device_sn"), minute, minute+60); err != nil {
+							return err
+						}
 					}
 				}
 

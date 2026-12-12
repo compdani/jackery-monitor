@@ -2,6 +2,7 @@ package server
 
 import (
 	"github.com/compdani/jackery-monitor/internal/num"
+	"github.com/compdani/jackery-monitor/internal/store"
 	"net/http"
 	"sort"
 	"strconv"
@@ -41,7 +42,7 @@ func (s *Server) ruleHistory(w http.ResponseWriter, r *http.Request, id string) 
 	}
 	days = max(1, min(365, days))
 	now := float64(time.Now().Unix())
-	rows, err := s.Store.List("automation_decisions", "", 0, 0)
+	rows, err := s.Store.Decisions(store.DecisionFilter{Rules: true, Since: now - float64(days*86400)})
 	if err != nil {
 		storageError(w, err)
 		return

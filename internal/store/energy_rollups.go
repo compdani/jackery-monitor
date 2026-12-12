@@ -40,7 +40,7 @@ func (s *Store) EnsureEnergyRollups(sn string) error {
 	}
 	building := false
 	err = s.App.RunInTransaction(func(app core.App) error {
-		tx := &Store{App: app}
+		tx := &Store{App: app, ctx: s.ctx}
 		ready, err := tx.Get("settings", readyKey)
 		if err != nil && !missing(err) {
 			return err
@@ -57,7 +57,7 @@ func (s *Store) EnsureEnergyRollups(sn string) error {
 				First *float64 `db:"first"`
 				Last  *float64 `db:"last"`
 			}
-			err := app.DB().NewQuery(`SELECT min(first) AS first,max(last) AS last FROM (
+			err := tx.query(`SELECT min(first) AS first,max(last) AS last FROM (
  SELECT min(ts) AS first,max(ts) AS last FROM samples WHERE device_sn={:sn}
  UNION ALL SELECT min(ts) AS first,max(ts) AS last FROM energy_minutes WHERE device_sn={:sn})`).Bind(dbx.Params{"sn": sn}).One(&bounds)
 			if err != nil {
@@ -91,7 +91,7 @@ func (s *Store) EnsureEnergyRollups(sn string) error {
 			if err != nil {
 				return err
 			}
-			_, err = app.DB().NewQuery("DELETE FROM energy_minutes WHERE device_sn={:sn} AND ts>={:since} AND ts<{:until}").Bind(dbx.Params{"sn": sn, "since": since, "until": until}).Execute()
+			_, err = tx.query("DELETE FROM energy_minutes WHERE device_sn={:sn} AND ts>={:since} AND ts<{:until}").Bind(dbx.Params{"sn": sn, "since": since, "until": until}).Execute()
 			if err != nil {
 				return err
 			}
@@ -107,7 +107,7 @@ func (s *Store) EnsureEnergyRollups(sn string) error {
 					params[column] = numutil.FloatFrom(row, field)
 					params["has_"+column] = row[field] != nil
 				}
-				_, err := app.DB().NewQuery(`INSERT INTO energy_minutes (
+				_, err := tx.query(`INSERT INTO energy_minutes (
     id,device_sn,ts,input_wh,output_wh,solar_wh,ac_input_wh,solar_charge_diverted_wh,solar_coverage_s,transfer_in_wh,
     input_w,output_w,solar_w,ac_input_w,soc,system_soc,has_input_w,has_output_w,has_solar_w,has_ac_input_w,has_soc,has_system_soc)
     VALUES ({:id},{:sn},{:ts},{:input},{:output},{:solar},{:ac},{:diverted},{:coverage},{:transfer},
@@ -177,7 +177,7 @@ func (s *Store) EnergySummary(sn string, since float64, offset int) ([]map[strin
 		return nil, err
 	}
 	var rows []energySummary
-	err := s.App.DB().NewQuery("SELECT min(ts) AS ts," + summaryColumns + ` FROM energy_minutes WHERE device_sn={:sn} AND ts>={:since}
+	err := s.query("SELECT min(ts) AS ts," + summaryColumns + ` FROM energy_minutes WHERE device_sn={:sn} AND ts>={:since}
  GROUP BY cast((ts+{:offset})/3600 AS INTEGER) ORDER BY ts`).Bind(dbx.Params{"sn": sn, "since": since, "offset": offset}).All(&rows)
 	if err != nil {
 		return nil, err
@@ -201,7 +201,7 @@ func (s *Store) EnergyDailySummary(sn string, since float64, offset int) ([]map[
 	if offset == 0 && math.Mod(since, 86400) == 0 {
 		query = `SELECT * FROM energy_daily_stats WHERE device_sn={:sn} AND ts>={:since} ORDER BY ts`
 	}
-	err := s.App.DB().NewQuery(query).Bind(dbx.Params{"sn": sn, "since": since, "offset": offset}).All(&rows)
+	err := s.query(query).Bind(dbx.Params{"sn": sn, "since": since, "offset": offset}).All(&rows)
 	if err != nil {
 		return nil, err
 	}
@@ -242,11 +242,19 @@ type energyHourlyRow struct {
 // numeric energy_minutes table, avoiding raw sample JSON decoding. Returns
 // ErrEnergyBuilding when initial rollups are not yet materialized.
 func (s *Store) EnergyHourlyFromRollups(sn string, since float64) ([]map[string]any, error) {
+	return s.EnergyHistoryFromRollups(sn, since, 3600)
+}
+
+// EnergyHistoryFromRollups preserves EnergyHistory bucket alignment and missing values.
+func (s *Store) EnergyHistoryFromRollups(sn string, since float64, bucket int) ([]map[string]any, error) {
+	if bucket <= 0 {
+		return nil, errors.New("bucket must be positive")
+	}
 	if err := s.EnsureEnergyRollups(sn); err != nil {
 		return nil, err
 	}
 	var rows []energyHourlyRow
-	query := `SELECT cast(ts/3600 AS INTEGER)*3600 AS ts,` + summaryColumns + `,
+	query := `SELECT cast(ts/{:bucket} AS INTEGER)*{:bucket} AS ts,` + summaryColumns + `,
 	 coalesce(avg(CASE WHEN has_solar_w THEN solar_w END), 0) AS solar_w,
 	 coalesce(avg(CASE WHEN has_output_w THEN output_w END), 0) AS output_w,
 	 coalesce(avg(CASE WHEN has_input_w THEN input_w END), 0) AS input_w,
@@ -255,8 +263,8 @@ func (s *Store) EnergyHourlyFromRollups(sn string, since float64) ([]map[string]
 	 avg(CASE WHEN has_system_soc THEN system_soc END) AS system_soc,
 	 sum(solar_coverage_s) AS solar_coverage_s
  FROM energy_minutes WHERE device_sn={:sn} AND ts>={:since}
- GROUP BY cast(ts/3600 AS INTEGER) ORDER BY ts`
-	if err := s.App.DB().NewQuery(query).Bind(dbx.Params{"sn": sn, "since": since}).All(&rows); err != nil {
+ GROUP BY cast(ts/{:bucket} AS INTEGER) ORDER BY ts`
+	if err := s.query(query).Bind(dbx.Params{"sn": sn, "since": since, "bucket": bucket}).All(&rows); err != nil {
 		return nil, err
 	}
 	out := make([]map[string]any, 0, len(rows))
@@ -278,7 +286,7 @@ func (s *Store) EnergyHourlyFromRollups(sn string, since float64) ([]map[string]
 			"solar_charge_diverted_wh": r.Diverted,
 			"input_w":                  r.AvgInputW,
 			"output_w":                 r.AvgOutputW,
-			"solar_w":                  math.Max(r.AvgSolarW, r.Solar),
+			"solar_w":                  math.Max(r.AvgSolarW, r.Solar*3600/float64(bucket)),
 			"ac_input_w":               r.AvgACW,
 			"battery_pct":              soc,
 			"system_soc":               systemSOC,
@@ -296,7 +304,7 @@ func (s *Store) SolarSinceFromRollups(sn string, since float64) (float64, error)
 	var row struct {
 		Solar float64 `db:"solar_wh"`
 	}
-	err := s.App.DB().NewQuery(`SELECT COALESCE(sum(solar_wh), 0) AS solar_wh FROM energy_minutes WHERE device_sn={:sn} AND ts>={:since}`).
+	err := s.query(`SELECT COALESCE(sum(solar_wh), 0) AS solar_wh FROM energy_minutes WHERE device_sn={:sn} AND ts>={:since}`).
 		Bind(dbx.Params{"sn": sn, "since": since}).One(&row)
 	return row.Solar, err
 }
@@ -322,7 +330,7 @@ func (s *Store) EnergyPeriod(sn string, from, to float64) (PeriodTotals, error) 
 	if err := s.EnsureEnergyRollups(sn); err != nil {
 		return out, err
 	}
-	err := s.App.DB().NewQuery(`SELECT COALESCE(sum(input_wh),0) AS input_wh, COALESCE(sum(output_wh),0) AS output_wh,
+	err := s.query(`SELECT COALESCE(sum(input_wh),0) AS input_wh, COALESCE(sum(output_wh),0) AS output_wh,
  COALESCE(sum(solar_wh),0) AS solar_wh, COALESCE(sum(ac_input_wh),0) AS ac_input_wh,
  COALESCE(sum(solar_charge_diverted_wh),0) AS solar_charge_diverted_wh, COALESCE(sum(transfer_in_wh),0) AS transfer_in_wh,
  COALESCE(max(solar_w),0) AS peak_solar_w, COALESCE(max(output_w),0) AS peak_output_w, count(*) AS minutes
@@ -343,8 +351,66 @@ func (s *Store) HighOutputEnergy(sn string, from, to, minW float64) (wh float64,
 		WH      float64 `db:"wh"`
 		Minutes int     `db:"minutes"`
 	}
-	err = s.App.DB().NewQuery(`SELECT COALESCE(sum(output_wh),0) AS wh, count(*) AS minutes FROM energy_minutes
+	err = s.query(`SELECT COALESCE(sum(output_wh),0) AS wh, count(*) AS minutes FROM energy_minutes
  WHERE device_sn={:sn} AND ts>={:from} AND ts<{:to} AND has_output_w AND output_w>={:min}`).
 		Bind(dbx.Params{"sn": sn, "from": from, "to": to, "min": minW}).One(&row)
 	return row.WH, row.Minutes, err
+}
+
+// EnergyWindowTotals aggregates exact minute cutoffs without reading raw JSON.
+func (s *Store) EnergyWindowTotals(sn string, now float64, offset int, minSince float64) (map[string]any, error) {
+	if err := s.EnsureEnergyRollups(sn); err != nil {
+		return nil, err
+	}
+	out := map[string]any{}
+	for label, since := range map[string]float64{"lifetime": 0, "today": math.Floor((now+float64(offset))/86400)*86400 - float64(offset), "last_7d": now - 7*86400, "last_30d": now - 30*86400} {
+		var r energySummary
+		if err := s.query("SELECT " + summaryColumns + " FROM energy_minutes WHERE device_sn={:sn} AND ts>={:since}").Bind(dbx.Params{"sn": sn, "since": math.Max(since, minSince)}).One(&r); err != nil {
+			return nil, err
+		}
+		row := map[string]any{"input_wh": r.Input, "output_wh": r.Output, "solar_wh": r.Solar, "ac_input_wh": r.AC, "solar_charge_diverted_wh": r.Diverted}
+		if label != "lifetime" {
+			row["since_ts"] = since
+		}
+		out[label] = row
+	}
+	return out, nil
+}
+
+// EnergyLiveMinutes preserves missing power readings for the live status chart.
+func (s *Store) EnergyLiveMinutes(sn string, since float64) ([]map[string]any, error) {
+	if err := s.EnsureEnergyRollups(sn); err != nil {
+		return nil, err
+	}
+	var rows []struct {
+		TS     float64  `db:"ts"`
+		Input  *float64 `db:"input"`
+		Output *float64 `db:"output"`
+		SOC    *float64 `db:"soc"`
+	}
+	err := s.query(`SELECT ts,CASE WHEN has_input_w THEN input_w END AS input,CASE WHEN has_output_w THEN output_w END AS output,CASE WHEN has_soc THEN soc END AS soc FROM energy_minutes WHERE device_sn={:sn} AND ts>={:since} ORDER BY ts`).Bind(dbx.Params{"sn": sn, "since": since}).All(&rows)
+	out := []map[string]any{}
+	value := func(v *float64) any {
+		if v == nil {
+			return nil
+		}
+		return *v
+	}
+	for _, r := range rows {
+		out = append(out, map[string]any{"ts": r.TS, "last_input_w": value(r.Input), "last_output_w": value(r.Output), "last_battery_pct": value(r.SOC)})
+	}
+	return out, err
+}
+
+// LastMainSOCAtLeast finds minute-level full-charge evidence without transferring
+// a year of numeric minutes to the controller.
+func (s *Store) LastMainSOCAtLeast(sn string, since, target float64) (*float64, error) {
+	if err := s.EnsureEnergyRollups(sn); err != nil {
+		return nil, err
+	}
+	var row struct {
+		TS *float64 `db:"ts"`
+	}
+	err := s.query(`SELECT max(ts) AS ts FROM energy_minutes WHERE device_sn={:sn} AND ts>={:since} AND has_soc AND soc>={:target}`).Bind(dbx.Params{"sn": sn, "since": since, "target": target}).One(&row)
+	return row.TS, err
 }

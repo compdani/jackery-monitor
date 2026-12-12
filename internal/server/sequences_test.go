@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/compdani/jackery-monitor/internal/automation"
+	"github.com/pocketbase/pocketbase/core"
 )
 
 type recordingSwitch struct {
@@ -335,4 +337,105 @@ func TestTeslaSessionArmsRulesAndEndsOnFire(t *testing.T) {
 		t.Fatal(saved)
 	}
 	contractJSON(t, h, "POST", "/api/tesla/session/end", ``, token, 409)
+}
+
+// Shutdown interrupts a waiting sequence, records it, and leaves the Tesla
+// session running with its rules armed.
+func TestShutdownInterruptsSequenceAndKeepsTeslaSession(t *testing.T) {
+	s, _ := testServer(t)
+	s.initControllers()
+	sw := &recordingSwitch{}
+	s.controllers.engine.Switch = sw
+	row := map[string]any{"id": "w", "name": "slow", "enabled": true,
+		"conditions": []any{map[string]any{"source": "device", "device_sn": "A", "metric": "battery_percent", "operator": "<", "value": 10.0}},
+		"actions":    []any{map[string]any{"kind": "kasa", "kasa_host": "p", "on": true}, map[string]any{"kind": "wait", "seconds": 60.0}}}
+	if err := s.Store.Put("automation_rules", "w", "", row); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.startTeslaSession("A", []string{"w"}); err != nil {
+		t.Fatal(err)
+	}
+	s.evaluateRules(t.Context(), "A", map[string]any{"battery_percent": 5.0})
+	waitFor(t, func() bool { return len(sw.snapshot()) == 1 })
+	began := time.Now()
+	if err := s.Store.App.OnTerminate().Trigger(&core.TerminateEvent{App: s.Store.App}); err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(began) > 3*time.Second || s.controllers.runs.running("w") {
+		t.Fatal("sequence still running after shutdown")
+	}
+	got, _ := s.Store.Get("automation_rules", "w")
+	if !s.teslaSession().Active || got["enabled"] != true || got["last_error"] == nil {
+		t.Fatal(s.teslaSession(), got)
+	}
+	if s.controllers.runs.start(t.Context(), "late", func(context.Context) {}) {
+		t.Fatal("a run started after shutdown")
+	}
+}
+
+type topologyCloud struct {
+	mu   sync.Mutex
+	fail bool
+	offs []any
+}
+
+func (c *topologyCloud) Call(_ context.Context, method string, p map[string]any) (map[string]any, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if method == "set_output" {
+		c.offs = append(c.offs, p["on"])
+	}
+	if c.fail {
+		return nil, errors.New("offline")
+	}
+	return map[string]any{"ok": true}, nil
+}
+
+// The car can't be reached (no Tesla configured): the port is turned off
+// without the delay, and retried without the car until that works.
+func TestTopologyCutsPowerWhenTheCarCannotBeStopped(t *testing.T) {
+	s, h := testServer(t)
+	token := contractToken(t, h)
+	cloud := &topologyCloud{fail: true}
+	s.Cloud = cloud
+	contractJSON(t, h, "POST", "/api/automation/topology", `{"tesla_connection":"explorer","explorer_sn":"X","stop_delay_s":600}`, token, 200)
+	s.controllers.latest.put("X", map[string]any{"battery_percent": 5.0})
+	tick := func(offs int) topologyState {
+		t.Helper()
+		if err := s.topologyTick(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, func() bool { return !s.topologyBusy() })
+		cloud.mu.Lock()
+		defer cloud.mu.Unlock()
+		if len(cloud.offs) != offs || cloud.offs[offs-1] != false {
+			t.Fatalf("port commands %v, want %d", cloud.offs, offs)
+		}
+		return s.topologyState()
+	}
+	if st := tick(1); st.Stopped || !st.CutPending || !strings.Contains(st.LastError, "offline") {
+		t.Fatalf("failed cut must stay pending: %+v", st)
+	}
+	cloud.mu.Lock()
+	cloud.fail = false
+	cloud.mu.Unlock()
+	if st := tick(2); !st.Stopped || st.CutPending || st.LastError != "" {
+		t.Fatalf("retry should finish the stop: %+v", st)
+	}
+	tick(2) // nothing more to do while stopped
+	tried := 0
+	steps, _ := s.Store.List("automation_decisions", "X", 0, 0)
+	for _, r := range steps {
+		if r["kind"] == string(automation.ActionTesla) {
+			tried++
+		}
+	}
+	if tried != 1 || len(steps) != 3 {
+		t.Fatalf("car called %d times in %d steps", tried, len(steps))
+	}
+	// First try: the car fails but the port works.
+	contractJSON(t, h, "POST", "/api/automation/topology/reset", "", token, 200)
+	if st := tick(3); !st.Stopped || st.CutPending || !strings.Contains(st.LastError, "step 1") {
+		t.Fatalf("%+v", st)
+	}
 }

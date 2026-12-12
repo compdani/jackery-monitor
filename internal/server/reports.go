@@ -8,7 +8,6 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"sort"
 	"strconv"
@@ -57,12 +56,12 @@ func (s *Server) periodEnergy(sn string, from, to float64, plan automation.CostP
 
 // energyMonths lists the last n local calendar months (newest first),
 // including the current, partial month, from one hourly summary query.
-func (s *Server) energyMonths(sn string, n int, now time.Time) ([]map[string]any, error) {
+func (s *Server) energyMonths(st *store.Store, sn string, n int, now time.Time) ([]map[string]any, error) {
 	plan, _ := s.costPlan()
 	loc := s.energyLocation()
 	cur, _ := monthBounds(now.In(loc))
 	oldest := cur.AddDate(0, -(n - 1), 0)
-	summary, err := s.Store.EnergySummaryAtLocation(sn, float64(oldest.Unix()), loc)
+	summary, err := st.EnergySummaryAtLocation(sn, float64(oldest.Unix()), loc)
 	if err != nil {
 		return nil, err
 	}
@@ -98,14 +97,14 @@ func (s *Server) energyMonths(sn string, n int, now time.Time) ([]map[string]any
 			a = &acc{}
 		}
 		_, off := start.Zone()
-		transfer := 0.0
-		if p, err := s.Store.EnergyPeriod(sn, float64(start.Unix()), float64(end.Unix())); err == nil {
-			transfer = p.TransferWH
+		period, err := st.EnergyPeriod(sn, float64(start.Unix()), float64(end.Unix()))
+		if err != nil {
+			return nil, err
 		}
 		out = append(out, map[string]any{
 			"month": key, "label": start.Format("January 2006"), "partial": i == 0,
 			"from": float64(start.Unix()), "to": float64(end.Unix()),
-			"input_wh": a.input, "output_wh": a.output, "solar_wh": a.solar, "ac_input_wh": a.ac, "transfer_in_wh": transfer,
+			"input_wh": a.input, "output_wh": a.output, "solar_wh": a.solar, "ac_input_wh": a.ac, "transfer_in_wh": period.TransferWH,
 			"savings": automation.Savings(a.rows, plan, off),
 		})
 	}
@@ -238,48 +237,23 @@ func (s *Server) buildReport(q reportRequest) (map[string]any, error) {
 			"note": "Charged total is what you entered. From solar = the source battery's output over the same period (capped at the total); from the wall = the rest. No charging loss is applied, and the source's output includes anything else it powered."}
 	}
 	if q.has("automations") {
-		rows, err := s.Store.ListRange("automation_decisions", "", q.From, q.To, 5000)
+		counts, failed, err := s.Store.AutomationCounts(q.From, q.To)
 		if err != nil {
 			return nil, err
 		}
-		fired, failed := 0, 0
-		byRule := map[string]map[string]any{}
-		for _, r := range rows {
-			trig := str(r, "trigger")
-			if trig == "rule_step" {
-				if r["executed"] == false {
-					failed++
-				}
-				continue
-			}
-			name := str(r, "rule_name")
-			if name == "" {
-				name = str(r, "controller")
-			}
-			if name == "" {
-				continue
-			}
-			fired++
-			agg := byRule[name]
-			if agg == nil {
-				agg = map[string]any{"name": name, "count": 0.0, "last": 0.0}
-				byRule[name] = agg
-			}
-			agg["count"] = num.FloatFrom(agg, "count") + 1
-			agg["last"] = math.Max(num.FloatFrom(agg, "last"), num.FloatFrom(r, "ts"))
-		}
+		fired := 0
 		list := []map[string]any{}
-		for _, v := range byRule {
-			list = append(list, v)
+		for _, c := range counts {
+			fired += c.Count
+			list = append(list, map[string]any{"name": c.Name, "count": float64(c.Count), "last": c.Last})
 		}
-		sort.Slice(list, func(i, j int) bool { return num.FloatFrom(list[i], "count") > num.FloatFrom(list[j], "count") })
 		out["automations"] = map[string]any{"decisions": fired, "failed_steps": failed, "by_rule": list}
 	}
 	return out, nil
 }
 
-// reportCSV flattens a report: one section per block.
-func reportCSV(rep map[string]any) []byte {
+// reportCSV flattens a report: one section per block, times in loc.
+func reportCSV(rep map[string]any, loc *time.Location) []byte {
 	var buf bytes.Buffer
 	w := csv.NewWriter(&buf)
 	f := func(v float64) string { return strconv.FormatFloat(v, 'f', 3, 64) }
@@ -298,7 +272,7 @@ func reportCSV(rep map[string]any) []byte {
 		rows, _ := t["entries"].([]map[string]any)
 		for _, r := range rows {
 			sp, _ := r["split"].(chargeSplit)
-			_ = w.Write([]string{time.Unix(int64(num.FloatFrom(r, "start_ts")), 0).Format(time.RFC3339), time.Unix(int64(num.FloatFrom(r, "end_ts")), 0).Format(time.RFC3339), str(r, "source_sn"), f(sp.ChargedKWh), f(sp.SolarKWh), f(sp.WallKWh), strconv.FormatFloat(sp.WallCost, 'f', 2, 64), str(r, "note")})
+			_ = w.Write([]string{time.Unix(int64(num.FloatFrom(r, "start_ts")), 0).In(loc).Format(time.RFC3339), time.Unix(int64(num.FloatFrom(r, "end_ts")), 0).In(loc).Format(time.RFC3339), str(r, "source_sn"), f(sp.ChargedKWh), f(sp.SolarKWh), f(sp.WallKWh), strconv.FormatFloat(sp.WallCost, 'f', 2, 64), str(r, "note")})
 		}
 		if tot, ok := t["totals"].(chargeSplit); ok {
 			_ = w.Write([]string{"total", "", "", f(tot.ChargedKWh), f(tot.SolarKWh), f(tot.WallKWh), strconv.FormatFloat(tot.WallCost, 'f', 2, 64), ""})
@@ -309,7 +283,7 @@ func reportCSV(rep map[string]any) []byte {
 		_ = w.Write([]string{"automation", "firings", "last_fired"})
 		rows, _ := a["by_rule"].([]map[string]any)
 		for _, r := range rows {
-			_ = w.Write([]string{str(r, "name"), strconv.Itoa(int(num.FloatFrom(r, "count"))), time.Unix(int64(num.FloatFrom(r, "last")), 0).Format(time.RFC3339)})
+			_ = w.Write([]string{str(r, "name"), strconv.Itoa(int(num.FloatFrom(r, "count"))), time.Unix(int64(num.FloatFrom(r, "last")), 0).In(loc).Format(time.RFC3339)})
 		}
 	}
 	w.Flush()
@@ -345,7 +319,7 @@ func (s *Server) reportRoutes(w http.ResponseWriter, r *http.Request, b map[stri
 			w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 			w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 			w.WriteHeader(200)
-			_, _ = w.Write(reportCSV(rep))
+			_, _ = w.Write(reportCSV(rep, s.energyLocation()))
 			return true
 		}
 		jsonOut(w, 200, rep)

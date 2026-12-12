@@ -153,6 +153,7 @@ func TestStoredFleetAndLiveHistoryAvailableBeforeCloudPoll(t *testing.T) {
 	if err := s.Store.Put("samples", "live:99", "siseli:99", map[string]any{"ts": now, "input_power_w": 16.0, "output_power_w": 0.0, "battery_percent": 49.0}); err != nil {
 		t.Fatal(err)
 	}
+	waitLiveHistory(t, s, "siseli:99")
 	out := s.statusMap(httptest.NewRequest("GET", "/api/status?view_device_id=siseli:99", nil))
 	assertTypedStatus(t, s, httptest.NewRequest("GET", "/api/status?view_device_id=siseli:99", nil))
 	cloud := out["cloud"].(map[string]any)

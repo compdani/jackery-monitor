@@ -38,6 +38,8 @@ func testServer(t *testing.T) (*Server, http.Handler) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	t.Cleanup(s.stopEnergyWorkers)
+	t.Cleanup(func() { s.controllers.runs.stop(5 * time.Second) })
 	s.Register(&core.ServeEvent{App: app, Router: router})
 	handler, e := router.BuildMux()
 	if e != nil {

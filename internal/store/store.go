@@ -2,6 +2,7 @@
 package store
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
@@ -15,7 +16,13 @@ import (
 	"time"
 )
 
-type Store struct{ App core.App }
+type Store struct {
+	App core.App
+	ctx context.Context
+}
+
+func (s *Store) WithContext(ctx context.Context) *Store { return &Store{App: s.App, ctx: ctx} }
+func (s *Store) query(sql string) *dbx.Query            { return s.App.DB().NewQuery(sql).WithContext(s.ctx) }
 
 func ID() string {
 	b := make([]byte, 12)
@@ -79,6 +86,9 @@ func (s *Store) Put(collection, key, device string, p map[string]any) error {
 		if err := app.Save(r); err != nil {
 			return err
 		}
+		if collection == "battery_packs" {
+			return (&Store{App: app}).rebuildPackMinutes(device, math.Floor(ts/60)*60, math.Floor(ts/60)*60+60)
+		}
 		if collection == "samples" {
 			// Track only the changed range; raw observations may integrate
 			// back to a predecessor and portal records span half an hour.
@@ -141,7 +151,7 @@ func (s *Store) ListRange(collection, device string, since, until float64, limit
 		}
 		// Select only the envelope fields we need, avoiding PocketBase Record
 		// construction and repeated JSON decoding for historical reads.
-		q := s.App.DB().Select("id", "ts", "payload").From(c.Name).
+		q := s.App.DB().Select("id", "ts", "payload").WithContext(s.ctx).From(c.Name).
 			Where(dbx.NewExp("ts >= {:since}", dbx.Params{"since": since})).
 			OrderBy("ts", "id").Limit(int64(size))
 		if until > 0 {

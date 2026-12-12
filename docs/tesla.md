@@ -122,6 +122,11 @@ the threshold if that happens. Reports prorate entries that cross the report's e
   reaches `delta_floor_pct` or JJN reaches `feeder_floor_pct`: Tesla
   `charge_stop` → wait → Delta AC off.
 
+If `charge_stop` fails or takes longer than 90 seconds, the controller skips the
+wait and turns the port off at once, even if the car is still charging. If the
+port can't be turned off either, it retries only that every 30 seconds while the
+battery is at its floor.
+
 The controller runs every 30 seconds in `RulesLoop`. It never acts on
 readings more than 15 minutes old. When the car's charge state is fresh and
 shows it unplugged, the controller stays idle. When the car's state is

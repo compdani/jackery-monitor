@@ -79,7 +79,8 @@ func (s *Server) energyReadNow(w http.ResponseWriter, r *http.Request) bool {
 		since = now - float64(max(1, min(365, days)))*86400
 	}
 	if path == "/api/energy/totals" {
-		out, err := s.energyTotals(sn, now, offset)
+		st := s.Store.WithContext(r.Context())
+		out, err := s.energyTotalsWithStore(st, sn, now, offset)
 		if err == nil {
 			// Calendar months are opt-in (?months=N): the tab polls totals.
 			months := 0
@@ -88,7 +89,7 @@ func (s *Server) energyReadNow(w http.ResponseWriter, r *http.Request) bool {
 			}
 			if months > 0 {
 				var list []map[string]any
-				if list, err = s.energyMonths(sn, months, time.Unix(int64(now), 0)); err == nil {
+				if list, err = s.energyMonths(st, sn, months, time.Unix(int64(now), 0)); err == nil {
 					out["months"] = list
 				}
 			}
@@ -108,7 +109,7 @@ func (s *Server) energyReadNow(w http.ResponseWriter, r *http.Request) bool {
 			days = 90
 		}
 		days = max(1, min(365, days))
-		daily, err := s.Store.EnergyDailyAtLocation(sn, since, s.energyLocation())
+		daily, err := s.Store.WithContext(r.Context()).EnergyDailyAtLocation(sn, since, s.energyLocation())
 		if errors.Is(err, store.ErrEnergyBuilding) {
 			jsonOut(w, 202, map[string]any{"building": true, "device_sn": sn})
 		} else if err != nil {
@@ -116,11 +117,6 @@ func (s *Server) energyReadNow(w http.ResponseWriter, r *http.Request) bool {
 		} else {
 			jsonOut(w, 200, map[string]any{"device_sn": sn, "days": days, "tz_offset_s": offset, "daily": daily})
 		}
-		return true
-	}
-	minutes, err := s.Store.EnergyMinutes(sn, since)
-	if err != nil {
-		storageError(w, err)
 		return true
 	}
 
@@ -134,16 +130,37 @@ func (s *Server) energyReadNow(w http.ResponseWriter, r *http.Request) bool {
 		bucket = 900
 	}
 	bucket = max(bucket, hours*3600/1500)
-	history := store.EnergyHistory(minutes, now-float64(hours)*3600, bucket)
+	history, err := s.Store.WithContext(r.Context()).EnergyHistoryFromRollups(sn, since, bucket)
+	if errors.Is(err, store.ErrEnergyBuilding) {
+		jsonOut(w, 202, map[string]any{"building": true, "device_sn": sn})
+		return true
+	} else if err != nil {
+		storageError(w, err)
+		return true
+	}
 	device, _ := s.Store.Get("devices", sn)
 	d, _ := device["device"].(map[string]any)
 	model, _ := d["model_code"].(float64)
-	if err := s.Store.DecorateHistorySOC(sn, history, forecast.BatteryCapacity(int(model)), forecast.ExpansionCapacity(int(model))); err != nil {
+	if err := s.Store.WithContext(r.Context()).DecorateHistorySOC(sn, history, forecast.BatteryCapacity(int(model)), forecast.ExpansionCapacity(int(model))); err != nil {
 		storageError(w, err)
 		return true
 	}
 	jsonOut(w, 200, map[string]any{"device_sn": sn, "hours": hours, "bucket_s": bucket, "history": history})
 	return true
+}
+
+// energyBuckets is bucketed history that still answers, from raw samples, while
+// rollups are being prepared. Use it where a "building" reply is not possible.
+func (s *Server) energyBuckets(sn string, since float64, bucket int) ([]map[string]any, error) {
+	rows, err := s.Store.EnergyHistoryFromRollups(sn, since, bucket)
+	if !errors.Is(err, store.ErrEnergyBuilding) {
+		return rows, err
+	}
+	minutes, err := s.Store.EnergyMinutes(sn, since)
+	if err != nil {
+		return nil, err
+	}
+	return store.EnergyHistory(minutes, since, bucket), nil
 }
 func (s *Server) energyMutation(w http.ResponseWriter, r *http.Request, b map[string]any) bool {
 	if r.URL.Path == "/api/energy/correct_output" {
@@ -167,6 +184,7 @@ func (s *Server) energyMutation(w http.ResponseWriter, r *http.Request, b map[st
 			out["device_sn"] = sn
 			out["live_points_patched"] = 0
 			s.energyReads.invalidate()
+			s.liveHistories.invalidate()
 			s.invalidateForecastCache()
 			jsonOut(w, 200, out)
 		}

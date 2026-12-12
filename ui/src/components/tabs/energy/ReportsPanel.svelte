@@ -109,6 +109,7 @@
   }
 
   async function downloadCsv() {
+    reportMsg = '';
     const res = await fetch('/api/reports/generate?format=csv', {
       method: 'POST',
       credentials: 'same-origin',
@@ -117,6 +118,10 @@
     });
     if (!res.ok) {
       reportMsg = `CSV failed (HTTP ${res.status})`;
+      return;
+    }
+    if (res.status === 202) {
+      reportMsg = 'Energy history is still being prepared; try again in a minute.';
       return;
     }
     const blob = await res.blob();
@@ -175,13 +180,20 @@
   let eNote = $state('');
   let eMsg = $state('');
 
+  const preparing = 'Energy history is still being prepared.';
+  let entriesRetry: ReturnType<typeof setTimeout> | undefined;
+  let closed = false;
   async function loadEntries() {
     try {
       const r = await api<{ entries?: Entry[]; detect_min_w?: number; building?: boolean }>('/tesla/charge_entries');
+      if (closed) return;
       if (r.building) {
-        eMsg = 'Energy history is still being prepared.';
+        eMsg = preparing;
+        clearTimeout(entriesRetry);
+        entriesRetry = setTimeout(loadEntries, 3000);
         return;
       }
+      if (eMsg === preparing) eMsg = '';
       entries = r.entries || [];
       if (r.detect_min_w) detectMinW = r.detect_min_w;
     } catch (err) {
@@ -270,6 +282,10 @@
   onMount(() => {
     loadEntries();
     loadPresets();
+    return () => {
+      closed = true;
+      clearTimeout(entriesRetry);
+    };
   });
 </script>
 

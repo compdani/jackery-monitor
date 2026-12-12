@@ -247,8 +247,11 @@ func (s *Server) smartTick(ctx context.Context, now int64) error {
 	})
 }
 
-// smartHistory lists sn's smart-charge decisions, newest first.
-func (s *Server) smartHistory(sn string) ([]map[string]any, error) { return smartCharge.history(s, sn) }
+// smartHistory lists sn's smart-charge decisions made in [since, until),
+// newest first.
+func (s *Server) smartHistory(sn string, since, until float64, limit int) ([]map[string]any, error) {
+	return smartCharge.history(s, sn, since, until, limit)
+}
 
 // smartLiveRoutes serves the smart-charge read/evaluate endpoints.
 func (s *Server) smartLiveRoutes(w http.ResponseWriter, r *http.Request) bool {
@@ -273,18 +276,13 @@ func (s *Server) smartLiveRoutes(w http.ResponseWriter, r *http.Request) bool {
 		storageError(w, e)
 		return true
 	}
-	history, e := s.smartHistory(sn)
-	if e != nil {
-		storageError(w, e)
-		return true
-	}
 	switch path {
 	case "/api/smart_charge/status":
-		s.smartStatus(w, r, sn, cfg, history)
+		s.smartStatus(w, r, sn, cfg)
 	case "/api/smart_charge/decision_details":
-		s.smartDecisionDetails(w, r, sn, history)
+		s.smartDecisionDetails(w, r, sn)
 	default:
-		s.smartReplay(w, r, path, sn, cfg, history)
+		s.smartReplay(w, r, path, sn, cfg)
 	}
 	return true
 }
@@ -307,22 +305,32 @@ func (s *Server) smartEvaluateNow(w http.ResponseWriter, r *http.Request, sn str
 
 // smartStatus reports the config, recent decisions and the observed
 // maximum charge rate.
-func (s *Server) smartStatus(w http.ResponseWriter, r *http.Request, sn string, cfg automation.SmartSettings, history []map[string]any) {
+func (s *Server) smartStatus(w http.ResponseWriter, r *http.Request, sn string, cfg automation.SmartSettings) {
+	history, e := s.smartHistory(sn, 0, 0, 50)
+	if e != nil {
+		storageError(w, e)
+		return
+	}
 	h, wx, _, _, offset, e := s.smartInputs(r.Context(), sn, time.Now().Unix())
 	if e != nil {
 		storageError(w, e)
 		return
 	}
 	observed, n := forecast.FitMaxCharge(h, wx, offset, 100, 5, .95)
-	jsonOut(w, 200, map[string]any{"device_sn": sn, "config": cfg, "history": history[:min(50, len(history))], "observed_max_charge_w": observed, "observed_max_charge_n": n})
+	jsonOut(w, 200, map[string]any{"device_sn": sn, "config": cfg, "history": history, "observed_max_charge_w": observed, "observed_max_charge_n": n})
 }
 
 // smartDecisionDetails returns one decision with the forecast it was made
 // from, the weather and the battery trace that followed.
-func (s *Server) smartDecisionDetails(w http.ResponseWriter, r *http.Request, sn string, history []map[string]any) {
+func (s *Server) smartDecisionDetails(w http.ResponseWriter, r *http.Request, sn string) {
 	ts, e := strconv.ParseInt(r.URL.Query().Get("decided_at"), 10, 64)
 	if e != nil {
 		fail(w, 422, "decided_at required")
+		return
+	}
+	history, e := s.smartHistory(sn, float64(ts), float64(ts+1), 0)
+	if e != nil {
+		storageError(w, e)
 		return
 	}
 	for _, d := range history {
@@ -335,42 +343,21 @@ func (s *Server) smartDecisionDetails(w http.ResponseWriter, r *http.Request, sn
 }
 
 func (s *Server) writeSmartDecisionDetails(w http.ResponseWriter, r *http.Request, sn string, ts int64, d map[string]any) {
-	predictions, e := s.Store.List("predictions", sn, 0, 0)
+	made, trace, e := s.Store.ForecastBefore(sn, float64(ts))
 	if e != nil {
 		storageError(w, e)
 		return
 	}
-	made := 0.0
-	trace := []map[string]any{}
-	for _, p := range predictions {
-		v := num.FloatFrom(p, "made_at")
-		if v <= float64(ts) && v > made {
-			made = v
-		}
-	}
-	for _, p := range predictions {
-		if num.FloatFrom(p, "made_at") == made && num.FloatFrom(p, "target") >= float64(ts) {
-			trace = append(trace, p)
-		}
-	}
-	sort.Slice(trace, func(i, j int) bool { return num.FloatFrom(trace[i], "target") < num.FloatFrom(trace[j], "target") })
-	weather, e := s.Store.List("weather_observations", "", float64(ts-3600), 0)
+	wx, e := s.Store.ListRange("weather_observations", "", float64(ts-3600), float64(ts+86401), 0)
 	if e != nil {
 		storageError(w, e)
 		return
 	}
-	wx := []map[string]any{}
-	for _, p := range weather {
-		if num.FloatFrom(p, "ts") <= float64(ts+86400) {
-			wx = append(wx, p)
-		}
-	}
-	minutes, e := s.Store.EnergyMinutes(sn, float64(ts))
+	samples, e := s.energyBuckets(sn, float64(ts), 600)
 	if e != nil {
 		storageError(w, e)
 		return
 	}
-	samples := store.EnergyHistory(minutes, float64(ts), 600)
 	for _, p := range samples {
 		p["soc"] = p["battery_pct"]
 	}
@@ -379,7 +366,7 @@ func (s *Server) writeSmartDecisionDetails(w http.ResponseWriter, r *http.Reques
 
 // smartReplay serves the backtest (replaying decisions against history) and
 // analytics (sunrise target hit rate and prediction error) endpoints.
-func (s *Server) smartReplay(w http.ResponseWriter, r *http.Request, path, sn string, cfg automation.SmartSettings, history []map[string]any) {
+func (s *Server) smartReplay(w http.ResponseWriter, r *http.Request, path, sn string, cfg automation.SmartSettings) {
 	days := 14
 	if path == "/api/smart_charge/backtest" {
 		days = 7
@@ -392,11 +379,14 @@ func (s *Server) smartReplay(w http.ResponseWriter, r *http.Request, path, sn st
 		storageError(w, e)
 		return
 	}
-	decisions := []forecast.Row{}
-	for _, d := range history {
-		if num.FloatFrom(d, "decided_at") >= float64(time.Now().Unix()-int64(days)*86400) {
-			decisions = append(decisions, d)
-		}
+	history, e := s.smartHistory(sn, float64(time.Now().Unix()-int64(days)*86400), 0, 0)
+	if e != nil {
+		storageError(w, e)
+		return
+	}
+	decisions := make([]forecast.Row, len(history))
+	for i, d := range history {
+		decisions[i] = d
 	}
 	if path == "/api/smart_charge/backtest" {
 		var target *float64

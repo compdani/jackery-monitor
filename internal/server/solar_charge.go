@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/compdani/jackery-monitor/internal/automation"
 	"github.com/compdani/jackery-monitor/internal/forecast"
@@ -254,16 +255,20 @@ func projectSolarSunrise(in *automation.SolarInput, c automation.SolarSettings, 
 // and opens/closes the balance window on st.
 func (s *Server) solarBalanceInputs(in *automation.SolarInput, st *automation.SolarState, sn string, c automation.SolarSettings, obs solarObservation, now int64) error {
 	// Main-unit full-charge evidence closes the balance window independently of weighted SOC.
-	var last *float64
-	balanceHistory, err := s.Store.EnergyMinutes(sn, float64(now)-86400*math.Max(2, c.BalanceEveryDays+1))
+	since := float64(now) - 86400*math.Max(2, c.BalanceEveryDays+1)
+	last, err := s.Store.LastMainSOCAtLeast(sn, since, c.BalanceTargetMainPct)
+	if errors.Is(err, store.ErrEnergyBuilding) {
+		var minutes []map[string]any
+		minutes, err = s.Store.EnergyMinutes(sn, since)
+		for _, row := range minutes {
+			if num.FloatFrom(row, "last_battery_pct") >= c.BalanceTargetMainPct {
+				v := num.FloatFrom(row, "ts")
+				last = &v
+			}
+		}
+	}
 	if err != nil {
 		return err
-	}
-	for _, r := range balanceHistory {
-		if num.FloatFrom(r, "last_battery_pct") >= c.BalanceTargetMainPct {
-			v := num.FloatFrom(r, "ts")
-			last = &v
-		}
 	}
 	if num.FloatFrom(obs.telemetry, "battery_percent") >= c.BalanceTargetMainPct && obs.age <= 90 {
 		v := float64(now)
@@ -273,13 +278,13 @@ func (s *Server) solarBalanceInputs(in *automation.SolarInput, st *automation.So
 		days := (float64(now) - *last) / 86400
 		in.DaysSinceFull = &days
 	}
-	packs, err := s.Store.List("battery_packs", sn, 0, 0)
+	snapshot, err := s.Store.LatestPackSnapshot(sn)
 	if err != nil {
 		return err
 	}
-	if len(packs) > 0 {
+	if snapshot != nil {
 		var ps []map[string]any
-		b, _ := json.Marshal(packs[len(packs)-1]["packs"])
+		b, _ := json.Marshal(snapshot["packs"])
 		_ = json.Unmarshal(b, &ps)
 		in.Spread = automation.PackSOCSpread(ps)
 	}
@@ -361,7 +366,7 @@ func (s *Server) recordSolarDecision(ctx context.Context, sn string, c automatio
 	d["executed"] = executed
 	d["device_sn"] = sn
 	d["controller"] = "solar_charge"
-	d["ts"] = now
+	d["ts"] = float64(now) // Put indexes only float64 timestamps
 	d["error"] = st.Error
 	err := s.Store.App.RunInTransaction(func(app core.App) error {
 		ss := &store.Store{App: app}
@@ -442,12 +447,6 @@ func (s *Server) solarChargeRoutes(w http.ResponseWriter, r *http.Request, b map
 		jsonOut(w, 200, map[string]any{"device_sn": serial, "config": c})
 		return true
 	}
-	all, e := solarCharge.history(s, sn)
-	if e != nil {
-		storageError(w, e)
-		return true
-	}
-	history := []map[string]any{}
 	hours, limit := 24, 200
 	if n, e := strconv.Atoi(r.URL.Query().Get("hours")); e == nil {
 		hours = max(1, min(n, 87600))
@@ -456,13 +455,18 @@ func (s *Server) solarChargeRoutes(w http.ResponseWriter, r *http.Request, b map
 		limit = max(1, min(n, 1000))
 	}
 	// Without a device there is no solar history (not every device's).
-	for _, d := range all {
-		if sn != "" && (path != "/api/solar_charge/history" || num.FloatFrom(d, "decided_at") >= float64(time.Now().Unix()-int64(hours)*3600)) {
-			history = append(history, d)
+	history, since := []map[string]any{}, float64(time.Now().Unix()-int64(hours)*3600)
+	if path != "/api/solar_charge/history" {
+		since, limit = 0, 20
+	}
+	if sn != "" {
+		if history, e = solarCharge.history(s, sn, since, 0, limit); e != nil {
+			storageError(w, e)
+			return true
 		}
 	}
 	if path == "/api/solar_charge/history" {
-		jsonOut(w, 200, map[string]any{"device_sn": serial, "decisions": history[:min(limit, len(history))]})
+		jsonOut(w, 200, map[string]any{"device_sn": serial, "decisions": history})
 		return true
 	}
 	st, e := s.solarState(sn)
@@ -474,7 +478,10 @@ func (s *Server) solarChargeRoutes(w http.ResponseWriter, r *http.Request, b map
 	offset := int64(num.FloatFrom(loc, "utc_offset_seconds"))
 	now := time.Now().Unix()
 	start := (now+offset)/86400*86400 - offset
-	minutes, e := s.Store.EnergyMinutes(sn, float64(start))
+	minutes, e := s.Store.EnergySummary(sn, float64(start), 0)
+	if errors.Is(e, store.ErrEnergyBuilding) {
+		minutes, e = s.Store.EnergyMinutes(sn, float64(start))
+	}
 	if e != nil {
 		storageError(w, e)
 		return true
@@ -487,7 +494,7 @@ func (s *Server) solarChargeRoutes(w http.ResponseWriter, r *http.Request, b map
 	if sn != "" {
 		runtime = st
 	}
-	jsonOut(w, 200, map[string]any{"device_sn": serial, "config": c, "runtime": runtime, "diverted_wh_today": wh, "recent_decisions": history[:min(20, len(history))]})
+	jsonOut(w, 200, map[string]any{"device_sn": serial, "config": c, "runtime": runtime, "diverted_wh_today": wh, "recent_decisions": history})
 	return true
 }
 

@@ -150,6 +150,7 @@ func TestAssistantToolsApprovalAutopilotAndAttachments(t *testing.T) {
 func TestAssistantReadToolsRedactAndGate(t *testing.T) {
 	s, _ := testServer(t)
 	seedHistory(t, s, "SN", time.Now().Unix())
+	finishServerEnergyBuild(t, s, "SN")
 	if err := s.Store.SaveSecret(s.Key, "location", map[string]any{"latitude": 37.0, "longitude": -122.0}); err != nil {
 		t.Fatal(err)
 	}

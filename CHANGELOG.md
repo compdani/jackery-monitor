@@ -37,6 +37,25 @@ Pre-1.0 means breaking changes can land in any minor.
   with CSV, print and presets.
 
 ### Fixed
+- Load Energy and Live charts from numeric minute rollups, with resumable pack
+  SOC materialization and indexed latest-pack snapshots. Keep charts visible and
+  retry while history is being prepared; solar-charge control retains raw-data
+  fallbacks during rebuilds.
+- Refresh expired energy and live-history caches in the background without
+  blocking realtime pushes. Bound HTTP staleness and discard in-flight results
+  invalidated by output corrections.
+- Reports count every automation in the period instead of the first 5,000 log
+  rows, and count solar and smart charge only when they switch the plug. CSV
+  times use the configured timezone, and a report requested while history is
+  being prepared is no longer saved as a broken CSV file.
+- Rule, smart-charge and solar-charge history read only the rows they show
+  instead of the whole decision log.
+- Stopping the server during a rule's steps interrupts them cleanly instead of
+  risking a crash. The interrupted step is logged, and a running Tesla session
+  stays active with its rules armed.
+- The Tesla charging controller turns the battery's port off even when the car
+  can't be told to stop charging, and retries if the port doesn't turn off.
+  Before, a failed stop command left the battery draining past its floor.
 - Treat Jackery `"logged in elsewhere"` replies as session contention and
   reclaim that session after a fixed 60s (instead of exponential backoff up
   to 1h). Keep the cloud watchdog alive when awaiting a cancelled poller.

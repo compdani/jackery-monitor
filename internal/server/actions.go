@@ -127,6 +127,33 @@ type sequenceRuns struct {
 	mu   sync.Mutex
 	runs map[string]context.CancelFunc
 	wg   sync.WaitGroup
+	// stopped is set at shutdown: no new runs, and interrupted ones have not
+	// finished their steps.
+	stopped bool
+}
+
+// stop interrupts every run and waits up to limit for them to record their
+// state, so none touches the database after it closes.
+func (r *sequenceRuns) stop(limit time.Duration) {
+	r.mu.Lock()
+	r.stopped = true
+	for _, cancel := range r.runs {
+		cancel()
+	}
+	r.runs = nil
+	r.mu.Unlock()
+	done := make(chan struct{})
+	go func() { r.wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(limit):
+	}
+}
+
+func (r *sequenceRuns) stopping() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.stopped
 }
 
 func (r *sequenceRuns) running(key string) bool {
@@ -145,14 +172,14 @@ func (r *sequenceRuns) cancel(key string) {
 }
 
 // start runs fn in the background under key; it reports false when a run
-// for key is already active.
+// for key is already active or the server is stopping.
 func (r *sequenceRuns) start(parent context.Context, key string, fn func(context.Context)) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.runs == nil {
 		r.runs = map[string]context.CancelFunc{}
 	}
-	if r.runs[key] != nil {
+	if r.stopped || r.runs[key] != nil {
 		return false
 	}
 	ctx, cancel := context.WithCancel(parent)
@@ -185,24 +212,32 @@ type sequenceMeta struct {
 // runSequence runs the steps in order, logging each one, and stops at the
 // first failure. It returns the failing step's error.
 func (s *Server) runSequence(ctx context.Context, owner string, meta sequenceMeta, steps []automation.Action) error {
-	for i, a := range steps {
-		started := time.Now()
-		err := s.runAction(ctx, owner, a)
-		rec := map[string]any{
-			"id": store.ID(), "ts": float64(started.Unix()), "decided_at": float64(started.Unix()), "fired_at": float64(started.Unix()),
-			"controller": meta.controller, "trigger": "rule_step", "rule_id": meta.id, "rule_name": meta.name,
-			"step": i + 1, "steps": len(steps), "kind": a.Kind, "action": a.Describe(), "step_detail": a,
-			"reason": meta.reason, "executed": err == nil, "duration_s": time.Since(started).Seconds(),
+	for i := range steps {
+		if err := s.runStep(ctx, owner, meta, steps, i); err != nil {
+			return err
 		}
-		if err != nil {
-			rec["error"] = err.Error()
-		}
-		if perr := s.Store.Put("automation_decisions", str(rec, "id"), meta.deviceSN, rec); perr != nil {
-			s.Store.App.Logger().Error("persist sequence step", "error", perr)
-		}
-		if err != nil {
-			return fmt.Errorf("step %d (%s): %w", i+1, a.Describe(), err)
-		}
+	}
+	return nil
+}
+
+// runStep runs and logs steps[i].
+func (s *Server) runStep(ctx context.Context, owner string, meta sequenceMeta, steps []automation.Action, i int) error {
+	a, started := steps[i], time.Now()
+	err := s.runAction(ctx, owner, a)
+	rec := map[string]any{
+		"id": store.ID(), "ts": float64(started.Unix()), "decided_at": float64(started.Unix()), "fired_at": float64(started.Unix()),
+		"controller": meta.controller, "trigger": "rule_step", "rule_id": meta.id, "rule_name": meta.name,
+		"step": i + 1, "steps": len(steps), "kind": a.Kind, "action": a.Describe(), "step_detail": a,
+		"reason": meta.reason, "executed": err == nil, "duration_s": time.Since(started).Seconds(),
+	}
+	if err != nil {
+		rec["error"] = err.Error()
+	}
+	if perr := s.Store.Put("automation_decisions", str(rec, "id"), meta.deviceSN, rec); perr != nil {
+		s.Store.App.Logger().Error("persist sequence step", "error", perr)
+	}
+	if err != nil {
+		return fmt.Errorf("step %d (%s): %w", i+1, a.Describe(), err)
 	}
 	return nil
 }

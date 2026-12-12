@@ -1,8 +1,11 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"github.com/compdani/jackery-monitor/internal/siseli"
+	"github.com/compdani/jackery-monitor/internal/store"
 	"net/http"
 	"net/url"
 	"sort"
@@ -11,42 +14,67 @@ import (
 )
 
 type liveHistoryCache struct {
-	mu   sync.Mutex
-	rows map[string]liveHistoryEntry
+	mu         sync.Mutex
+	rows       map[string]*liveHistoryEntry
+	generation uint64
 }
 type liveHistoryEntry struct {
-	at   time.Time
-	rows []map[string]any
+	at         time.Time
+	rows       []map[string]any
+	refreshing bool
 }
 
 func (s *Server) liveHistory(sn string) []map[string]any {
 	c := &s.liveHistories
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.rows == nil {
-		c.rows = map[string]liveHistoryEntry{}
+		c.rows = map[string]*liveHistoryEntry{}
 	}
 	old := c.rows[sn]
-	if time.Since(old.at) < 30*time.Second {
-		return old.rows
-	}
-	minutes, err := s.Store.EnergyMinutes(sn, float64(time.Now().Unix()-6*3600))
-	if err != nil {
-		s.Store.App.Logger().Error("live history", "device", sn, "error", err)
-		old.at = time.Now().Add(-25 * time.Second)
+	if old == nil {
+		old = &liveHistoryEntry{rows: []map[string]any{}}
 		c.rows[sn] = old
-		return old.rows
 	}
-	rows := []map[string]any{}
-	for _, m := range minutes {
-		if m["last_input_w"] == nil && m["last_output_w"] == nil {
-			continue
+	if !old.refreshing && time.Since(old.at) >= 30*time.Second {
+		old.refreshing = true
+		generation := c.generation
+		if !s.startEnergyWork(func(ctx context.Context) {
+			since := float64(time.Now().Unix() - 6*3600)
+			rows, err := s.Store.WithContext(ctx).EnergyLiveMinutes(sn, since)
+			if errors.Is(err, store.ErrEnergyBuilding) {
+				var minutes []map[string]any
+				minutes, err = s.Store.WithContext(ctx).EnergyMinutes(sn, since)
+				rows = minutes
+			}
+			result := []map[string]any{}
+			for _, m := range rows {
+				if m["last_input_w"] == nil && m["last_output_w"] == nil {
+					continue
+				}
+				result = append(result, map[string]any{"ts": m["ts"], "input_power_w": m["last_input_w"], "output_power_w": m["last_output_w"], "battery_percent": m["last_battery_pct"]})
+			}
+			c.mu.Lock()
+			if c.generation == generation && c.rows[sn] == old {
+				old.refreshing = false
+				old.at = time.Now()
+				if err == nil && ctx.Err() == nil {
+					old.rows = result
+				} else {
+					old.at = old.at.Add(-25 * time.Second)
+				}
+			}
+			c.mu.Unlock()
+			s.wakeRealtime()
+		}) {
+			old.refreshing = false
+			old.at = time.Now()
 		}
-		rows = append(rows, map[string]any{"ts": m["ts"], "input_power_w": m["last_input_w"], "output_power_w": m["last_output_w"], "battery_percent": m["last_battery_pct"]})
 	}
-	c.rows[sn] = liveHistoryEntry{time.Now(), rows}
+	rows := old.rows
+	c.mu.Unlock()
 	return rows
 }
+func (c *liveHistoryCache) invalidate() { c.mu.Lock(); c.generation++; c.rows = nil; c.mu.Unlock() }
 
 // Status never starts a lifetime reconstruction synchronously. It shares the
 // same coalesced response cache as REST; EnergyLoop warms stats in the background.
@@ -58,8 +86,8 @@ func (s *Server) statusEnergy(sn string) map[string]any {
 	c.mu.Lock()
 	entry := c.entries[key]
 	body := c.lastTotals[sn]
-	if entry != nil && len(entry.body) > 0 {
-		body = entry.body
+	if entry != nil && entry.value != nil && len(entry.value.body) > 0 {
+		body = entry.value.body
 	}
 	c.mu.Unlock()
 

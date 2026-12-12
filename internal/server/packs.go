@@ -22,23 +22,17 @@ func (s *Server) packRoutes(w http.ResponseWriter, r *http.Request) bool {
 		jsonOut(w, 200, out)
 		return true
 	}
-	rows, err := s.Store.List("battery_packs", sn, 0, 0)
+	snapshot, err := s.Store.LatestPackSnapshot(sn)
 	if err != nil {
 		storageError(w, err)
 		return true
 	}
 	packs := []any{}
-	if len(rows) > 0 {
-		latest := rows[len(rows)-1]["ts"]
-		out["fetched_at"] = latest
-		for _, row := range rows {
-			if row["ts"] == latest {
-				if items, ok := row["packs"].([]any); ok {
-					packs = append(packs, items...)
-				}
-			}
-		}
+	if snapshot != nil {
+		out["fetched_at"] = snapshot["ts"]
+		packs, _ = snapshot["packs"].([]any)
 	}
+
 	device, _ := s.Store.Get("devices", sn)
 	d, _ := device["device"].(map[string]any)
 	tele, _ := device["telemetry"].(map[string]any)

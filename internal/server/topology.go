@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/compdani/jackery-monitor/internal/automation"
@@ -103,8 +104,11 @@ func (c topologyConfig) validate() error {
 }
 
 type topologyState struct {
-	Stopped      bool    `json:"stopped"`
-	StoppedAt    float64 `json:"stopped_at,omitempty"`
+	Stopped   bool    `json:"stopped"`
+	StoppedAt float64 `json:"stopped_at,omitempty"`
+	// CutPending means the last stop could not turn the port off; the next
+	// tick retries only that, without calling the car again.
+	CutPending   bool    `json:"cut_pending,omitempty"`
 	FeedingByUs  bool    `json:"feeding_by_controller"`
 	LastReason   string  `json:"last_reason"`
 	LastDecided  float64 `json:"last_decided_at"`
@@ -317,6 +321,8 @@ func (s *Server) topologyTick(ctx context.Context) error {
 	if d.rearm {
 		st.Stopped, st.StoppedAt = false, 0
 	}
+	cutOnly := d.stop && st.CutPending
+	st.CutPending = false
 	meta := sequenceMeta{controller: topologyKey, id: topologyKey, name: "Tesla charging", deviceSN: c.ExplorerSN, reason: d.reason}
 	if c.Connection == "delta" {
 		meta.deviceSN = c.DeltaSN
@@ -329,15 +335,24 @@ func (s *Server) topologyTick(ctx context.Context) error {
 		}
 		s.saveTopologyState(st)
 		steps := c.stopSteps(feedOff)
-		s.controllers.runs.start(context.WithoutCancel(ctx), topologyRunKey, func(rctx context.Context) {
-			err := s.runSequence(rctx, "topology", meta, steps)
+		started := s.controllers.runs.start(context.WithoutCancel(ctx), topologyRunKey, func(rctx context.Context) {
+			cut, err := s.runTopologyStop(rctx, meta, steps, cutOnly)
 			cur := s.topologyState()
 			cur.LastError = ""
 			if err != nil {
 				cur.LastError = err.Error()
 			}
+			if !cut && (rctx.Err() == nil || s.controllers.runs.stopping()) {
+				// The port is still on, so stop again: on the next tick after
+				// a failure, or from the start after a restart.
+				cur.Stopped, cur.StoppedAt, cur.CutPending = false, 0, rctx.Err() == nil
+			}
 			s.saveTopologyState(cur)
 		})
+		if !started && s.controllers.runs.stopping() {
+			st.Stopped, st.StoppedAt = false, 0
+			s.saveTopologyState(st)
+		}
 		return nil
 	}
 	var err error
@@ -356,6 +371,33 @@ func (s *Server) topologyTick(ctx context.Context) error {
 	return err
 }
 
+// runTopologyStop runs the stop steps. Asking the car to stop is a courtesy:
+// when that fails the port is turned off at once, without the delay. cut
+// reports whether the port was turned off. cutOnly skips the car and the delay.
+func (s *Server) runTopologyStop(ctx context.Context, meta sequenceMeta, steps []automation.Action, cutOnly bool) (cut bool, err error) {
+	var failed []string
+	for i, a := range steps {
+		if cutOnly && (a.Kind == automation.ActionTesla || a.Kind == automation.ActionWait) {
+			continue
+		}
+		e := s.runStep(ctx, "topology", meta, steps, i)
+		if ctx.Err() != nil {
+			return cut, ctx.Err()
+		}
+		switch {
+		case e != nil:
+			failed = append(failed, e.Error())
+			cutOnly = cutOnly || a.Kind == automation.ActionTesla
+		case a.Kind == automation.ActionOutput:
+			cut = true
+		}
+	}
+	if len(failed) > 0 {
+		err = errors.New(strings.Join(failed, "; "))
+	}
+	return cut, err
+}
+
 // topologyRoutes serves /api/automation/topology.
 func (s *Server) topologyRoutes(w http.ResponseWriter, r *http.Request, b map[string]any) bool {
 	if r.URL.Path != "/api/automation/topology" && r.URL.Path != "/api/automation/topology/reset" {
@@ -367,7 +409,7 @@ func (s *Server) topologyRoutes(w http.ResponseWriter, r *http.Request, b map[st
 		}
 		s.controllers.runs.cancel(topologyRunKey)
 		st := s.topologyState()
-		st.Stopped, st.StoppedAt, st.LastError = false, 0, ""
+		st.Stopped, st.StoppedAt, st.CutPending, st.LastError = false, 0, false, ""
 		s.saveTopologyState(st)
 		jsonOut(w, 200, map[string]any{"ok": true})
 		return true
@@ -419,7 +461,7 @@ func (s *Server) topologyRoutes(w http.ResponseWriter, r *http.Request, b map[st
 		// A new configuration cancels a stop in progress and re-arms.
 		s.controllers.runs.cancel(topologyRunKey)
 		st := s.topologyState()
-		st.Stopped, st.StoppedAt = false, 0
+		st.Stopped, st.StoppedAt, st.CutPending = false, 0, false
 		s.saveTopologyState(st)
 		jsonOut(w, 200, map[string]any{"ok": true, "config": c})
 	default:

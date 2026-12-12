@@ -1,11 +1,9 @@
 package store
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	numutil "github.com/compdani/jackery-monitor/internal/num"
-	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"math"
 	"sort"
@@ -367,25 +365,17 @@ func (s *Store) DecorateHistorySOCMulti(sn string, groups [][]map[string]any, ma
 	if math.IsInf(minTS, 1) {
 		return nil
 	}
-	packs, err := s.ListRange("battery_packs", sn, math.Max(0, minTS-1800), maxTS+1801, 0)
+	snapshots, err := s.packSOCSnapshots(sn, math.Max(0, minTS-1800), maxTS+1801)
 	if err != nil {
 		return err
 	}
-	if len(packs) == 0 {
+	if len(snapshots) == 0 {
 		return nil
 	}
-	grouped := map[float64][]any{}
-	times := []float64{}
-	for _, row := range packs {
-		ts := numutil.FloatFrom(row, "ts")
-		if _, ok := grouped[ts]; !ok {
-			times = append(times, ts)
-		}
-		if items, ok := row["packs"].([]any); ok {
-			grouped[ts] = append(grouped[ts], items...)
-		}
+	times := make([]float64, len(snapshots))
+	for i, p := range snapshots {
+		times[i] = p.TS
 	}
-	sort.Float64s(times)
 	for _, history := range groups {
 		for _, row := range history {
 			if row["battery_pct"] == nil {
@@ -408,13 +398,9 @@ func (s *Store) DecorateHistorySOCMulti(sn string, groups [][]map[string]any, ma
 				continue
 			}
 			sum, capacity := numutil.FloatFrom(row, "battery_pct")*mainCapacity, mainCapacity
-			for _, raw := range grouped[times[nearest]] {
-				pack, ok := raw.(map[string]any)
-				if ok && pack["rb"] != nil {
-					sum += numutil.FloatFrom(pack, "rb") * packCapacity
-					capacity += packCapacity
-				}
-			}
+			snapshot := snapshots[nearest]
+			sum += snapshot.Sum * packCapacity
+			capacity += snapshot.Count * packCapacity
 			row["system_soc"] = math.Max(0, math.Min(100, sum/capacity))
 		}
 	}
@@ -427,24 +413,10 @@ func (s *Store) LatestPackCount(sn string) (int, error) {
 	if sn == "" {
 		return 0, nil
 	}
-	var rows []struct {
-		Payload string `db:"payload"`
-	}
-	err := s.App.DB().NewQuery(`SELECT payload FROM battery_packs
- WHERE device_sn = {:sn} AND ts = (SELECT max(ts) FROM battery_packs WHERE device_sn = {:sn})`).
-		Bind(dbx.Params{"sn": sn}).All(&rows)
+	snapshot, err := s.LatestPackSnapshot(sn)
 	if err != nil {
 		return 0, err
 	}
-	count := 0
-	for _, row := range rows {
-		var p map[string]any
-		if err := json.Unmarshal([]byte(row.Payload), &p); err != nil {
-			continue
-		}
-		if items, ok := p["packs"].([]any); ok {
-			count += len(items)
-		}
-	}
-	return count, nil
+	packs, _ := snapshot["packs"].([]any)
+	return len(packs), nil
 }
