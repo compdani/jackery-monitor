@@ -27,6 +27,7 @@
   let name = $state('');
   let match = $state<'all' | 'any'>('any');
   let cooldown = $state(0);
+  let once = $state(false);
   let conditions = $state<RuleCondition[]>([blankCondition()]);
   let actions = $state<RuleAction[]>([{ kind: 'tesla', command: 'charge_stop' }]);
   let msg = $state('');
@@ -39,6 +40,7 @@
       name = editing.name || '';
       match = editing.match || 'all';
       cooldown = editing.cooldown_s || 0;
+      once = !!editing.once;
       conditions = editing.conditions?.length
         ? editing.conditions.map((c) => ({ ...c }))
         : [{ source: 'device', device_sn: editing.jackery_device_sn || '', metric: 'battery_percent', operator: (editing.operator as RuleCondition['operator']) || '<', value: editing.value ?? 20 }];
@@ -144,6 +146,7 @@
         enabled: editing ? editing.enabled !== false : true,
         match,
         cooldown_s: Number(cooldown) || 0,
+        once,
         conditions,
         actions: payloadActions(),
       });
@@ -286,6 +289,11 @@
       </div>
     </div>
 
+    <label class="rb-once">
+      <input type="checkbox" bind:checked={once} />
+      <span>One-time: when it fires, disarm it (press <em>Arm</em> to watch again, or arm it from a Tesla session)</span>
+    </label>
+
     <label class="auto-field rb-cooldown">
       <span class="auto-label">Cooldown (seconds, optional)</span>
       <input type="number" min="0" bind:value={cooldown} />
@@ -321,5 +329,6 @@
   .rb-tools { margin-left: auto; display: flex; gap: 4px; }
   .rb-add { display: flex; gap: 6px; flex-wrap: wrap; }
   .rb-cooldown { max-width: 240px; }
+  .rb-once { display: flex; gap: 8px; align-items: center; font-size: 14px; }
   .rb-actions { display: flex; gap: 8px; }
 </style>

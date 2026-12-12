@@ -25,6 +25,9 @@
     note?: string;
     split?: Split;
     prorated?: boolean;
+    pending?: boolean;
+    car_reported_kwh?: number;
+    from_session?: boolean;
   };
   type EnergyRow = {
     device_sn: string;
@@ -176,7 +179,7 @@
       }
       entries = r.entries || [];
       defaultSource = r.default_source_sn || '';
-      if (!eSource) eSource = defaultSource || batteries[0]?.sn || '';
+      if (!eSource) eSource = defaultSource || (batteries.find((d) => /2000/.test(d.name)) || batteries[0])?.sn || '';
     } catch (err) {
       eMsg = err instanceof Error ? err.message : 'Could not load entries';
     }
@@ -200,6 +203,23 @@
       eMsg = 'Saved.';
       eKwh = null;
       eNote = '';
+      await loadEntries();
+    } catch (err) {
+      eMsg = err instanceof Error ? err.message : 'Save failed';
+    }
+  }
+
+  let fill = $state<Record<string, number | null>>({});
+  async function fillEntry(e: Entry) {
+    const kwh = Number(fill[e.id] ?? e.car_reported_kwh);
+    if (!(kwh > 0)) {
+      eMsg = 'Enter the kWh the car charged.';
+      return;
+    }
+    try {
+      const { split: _split, prorated: _p, ...rest } = e;
+      await apiPost('/tesla/charge_entries', { ...rest, charged_kwh: kwh });
+      eMsg = 'Saved.';
       await loadEntries();
     } catch (err) {
       eMsg = err instanceof Error ? err.message : 'Save failed';
@@ -304,7 +324,7 @@
                 <tr>
                   <td>{fmtDate(e.start_ts)} – {fmtDate(e.end_ts)}{e.prorated ? ' (part)' : ''}</td>
                   <td>{deviceName(e.source_sn)}</td>
-                  <td class="num">{k(e.split?.charged_kwh)}</td>
+                  <td class="num">{e.pending ? 'kWh needed' : k(e.split?.charged_kwh)}</td>
                   <td class="num">{k(e.split?.source_output_kwh)}</td>
                   <td class="num">{k(e.split?.from_solar_kwh)}</td>
                   <td class="num">{k(e.split?.from_wall_kwh)}</td>
@@ -360,7 +380,7 @@
 <section class="card device-card no-print">
   <div class="card-header"><h2>Tesla charge log</h2></div>
   <p class="hint">
-    Enter how much the Tesla charged over a period. From solar = the battery's output over the same period (up to the total); from the wall = the rest. No charging loss is applied.
+    Tesla sessions (Automation → Controllers, or the Tesla page) add entries here automatically; type in the kWh the car charged when you have it. You can also add a period by hand. From solar = the battery's output over the same period (up to the total); from the wall = the rest. No charging loss is applied.
   </p>
   <form onsubmit={addEntry}>
     <div class="rp-grid">
@@ -385,12 +405,30 @@
         <tbody>
           {#each entries as e (e.id)}
             <tr>
-              <td>{fmtDate(e.start_ts)} – {fmtDate(e.end_ts)}{#if e.note}<div class="hint">{e.note}</div>{/if}</td>
+              <td>{fmtDate(e.start_ts)} – {fmtDate(e.end_ts)}{#if e.from_session} <span class="hint">(session)</span>{/if}{#if e.note}<div class="hint">{e.note}</div>{/if}</td>
               <td>{deviceName(e.source_sn)}</td>
-              <td class="num">{k(e.split?.charged_kwh)}</td>
-              <td class="num">{k(e.split?.from_solar_kwh)}</td>
-              <td class="num">{k(e.split?.from_wall_kwh)}</td>
-              <td class="num">{fmtMoney(e.split?.wall_cost, e.split?.currency || 'USD')}</td>
+              {#if e.pending}
+                <td class="num" colspan="4">
+                  <span class="hint">battery gave {k(e.split?.source_output_kwh)} kWh · Tesla kWh?</span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    style="width:80px"
+                    placeholder={e.car_reported_kwh ? String(e.car_reported_kwh) : 'kWh'}
+                    value={fill[e.id] ?? e.car_reported_kwh ?? ''}
+                    oninput={(ev) => (fill[e.id] = Number((ev.currentTarget as HTMLInputElement).value) || null)}
+                    aria-label="Tesla kWh charged"
+                  />
+                  <button class="btn btn-ghost btn-tiny" type="button" onclick={() => fillEntry(e)}>Save</button>
+                  {#if e.car_reported_kwh}<div class="hint">car reported {e.car_reported_kwh} kWh added</div>{/if}
+                </td>
+              {:else}
+                <td class="num">{k(e.split?.charged_kwh)}</td>
+                <td class="num">{k(e.split?.from_solar_kwh)}</td>
+                <td class="num">{k(e.split?.from_wall_kwh)}</td>
+                <td class="num">{fmtMoney(e.split?.wall_cost, e.split?.currency || 'USD')}</td>
+              {/if}
               <td><button class="btn btn-ghost btn-tiny" type="button" onclick={() => deleteEntry(e.id)}>Delete</button></td>
             </tr>
           {/each}

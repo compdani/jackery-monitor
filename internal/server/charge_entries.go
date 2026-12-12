@@ -31,6 +31,13 @@ type chargeEntry struct {
 	ChargedKWh float64 `json:"charged_kwh"`
 	SourceSN   string  `json:"source_sn"`
 	Note       string  `json:"note,omitempty"`
+	// Pending marks an entry recorded by a Tesla session whose kWh have not
+	// been entered yet; it is listed but left out of totals.
+	Pending bool `json:"pending,omitempty"`
+	// CarKWh is what the car reported as added at the end of a session (a
+	// suggestion for ChargedKWh; never used in the split).
+	CarKWh  float64 `json:"car_reported_kwh,omitempty"`
+	Session bool    `json:"from_session,omitempty"`
 }
 
 func (e chargeEntry) validate() error {
@@ -40,7 +47,11 @@ func (e chargeEntry) validate() error {
 	if e.EndTS-e.StartTS > 366*86400 {
 		return errors.New("an entry can span at most a year")
 	}
-	if !(e.ChargedKWh > 0) || math.IsInf(e.ChargedKWh, 0) || e.ChargedKWh > 100000 {
+	if e.Pending {
+		if e.ChargedKWh != 0 {
+			return errors.New("a pending entry has no kWh yet")
+		}
+	} else if !(e.ChargedKWh > 0) || math.IsInf(e.ChargedKWh, 0) || e.ChargedKWh > 100000 {
 		return errors.New("charged_kwh must be a positive number")
 	}
 	if strings.TrimSpace(e.SourceSN) == "" {
@@ -128,6 +139,13 @@ func (s *Server) chargeOverPeriod(entries []chargeEntry, from, to float64) (char
 		if err != nil {
 			return total, rows, err
 		}
+		if e.Pending {
+			row, _ := toMap(e)
+			row["split"] = chargeSplit{OutputKWh: math.Round(period.OutputWH) / 1000, Currency: cur}
+			row["prorated"] = a > e.StartTS || b < e.EndTS
+			rows = append(rows, row)
+			continue
+		}
 		sp := splitCharge(share, period.OutputWH/1000, s.avgRate(plan, a, b))
 		sp.Currency = cur
 		total.ChargedKWh += sp.ChargedKWh
@@ -188,6 +206,9 @@ func (s *Server) teslaSaveChargeEntry(w http.ResponseWriter, b map[string]any) {
 	}
 	if e.SourceSN == "" {
 		e.SourceSN = s.defaultChargeSource()
+	}
+	if e.Pending && e.ChargedKWh > 0 {
+		e.Pending = false
 	}
 	if err := e.validate(); err != nil {
 		fail(w, 400, err.Error())

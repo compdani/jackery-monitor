@@ -1,7 +1,7 @@
 <script lang="ts">
   import { apiPost } from '$lib/api';
   import RuleBuilder from './RuleBuilder.svelte';
-  import { deviceName } from './fleet';
+  import { deviceName, ruleSummary } from './fleet';
   import type { Automation } from './state.svelte';
   import type { Rule } from './types';
 
@@ -40,7 +40,8 @@
           <div>
             <strong>{rule.name || rule.id}</strong>
             <div class="hint">
-              {rule.summary || legacySummary(rule)}
+              {#if rule.once}<span class="once-badge">{rule.enabled === false ? 'one-time · disarmed' : 'one-time · armed'}</span>{/if}
+              {rule.actions?.length ? ruleSummary(rule) : legacySummary(rule)}
               · last {a.fmtFired(rule.last_fired)}
               {#if rule.cooldown_s} · cooldown {rule.cooldown_s}s{/if}
               {#if rule.last_error} · err: {rule.last_error}{/if}
@@ -61,7 +62,7 @@
               disabled={a.busy}
               onclick={() => a.toggleRule(rule)}
             >
-              {rule.enabled === false ? 'Enable' : 'Disable'}
+              {rule.once ? (rule.enabled === false ? 'Arm' : 'Disarm') : rule.enabled === false ? 'Enable' : 'Disable'}
             </button>
             <button
               class="btn btn-ghost btn-tiny"
@@ -137,3 +138,7 @@
     {/if}
   </section>
 {/if}
+
+<style>
+  .once-badge { font-size: 11px; border: 1px solid var(--border); border-radius: 999px; padding: 1px 6px; margin-right: 4px; }
+</style>

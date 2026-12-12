@@ -45,7 +45,7 @@ func TestChargeEntriesSplitAndOverlap(t *testing.T) {
 	s, h := testServer(t)
 	token := contractToken(t, h)
 	_ = s.Store.Put("settings", "cost_plan", "", map[string]any{"type": "flat", "rate_per_kwh": .20, "currency": "USD"})
-	start := float64(time.Now().Add(-48*time.Hour).Unix()/3600*3600)
+	start := float64(time.Now().Add(-48*time.Hour).Unix() / 3600 * 3600)
 	// 2 hours at 1500 W = 3 kWh of Explorer output.
 	seedOutput(t, s, "X", start, 120, 1500)
 	body := fmt.Sprintf(`{"start_ts":%v,"end_ts":%v,"charged_kwh":5,"source_sn":"X","note":"test"}`, start, start+4*3600)

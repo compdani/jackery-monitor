@@ -22,6 +22,8 @@ type controllerRuntime struct {
 	client *kasa.Client
 	latest latestTelemetry
 	runs   sequenceRuns
+	// sessionMu serializes Tesla session start/end.
+	sessionMu sync.Mutex
 }
 
 func (s *Server) initControllers() {
@@ -202,12 +204,18 @@ func (s *Server) evaluateRuleSet(ctx context.Context, sn string, filter func(aut
 				row["last_error"] = err.Error()
 			} else {
 				row["last_state"], row["last_fired"], row["last_error"] = true, now, nil
+				if rule.Once {
+					row["enabled"], row["disarmed_at"] = false, now
+				}
 				record := map[string]any{"id": store.ID(), "ts": now, "fired_at": now, "rule_id": rule.ID, "rule_name": rule.Name, "action": rule.Action, "kasa_host": rule.Host, "jackery_sn": fireSN, "soc_at_fire": soc, "trigger": "soc", "operator": rule.Operator, "threshold": rule.Value}
 				if err := s.Store.Put("automation_decisions", str(record, "id"), fireSN, record); err != nil {
 					s.Store.App.Logger().Error("persist rule firing", "error", err)
 				}
 			}
 			persist()
+			if err == nil {
+				go s.teslaSessionRuleFired(context.WithoutCancel(ctx), rule.ID)
+			}
 			continue
 		}
 		s.fireRule(ctx, rule, spec, fireSN, row, now)
@@ -220,6 +228,7 @@ func (s *Server) fireRule(ctx context.Context, rule automation.Rule, spec automa
 	meta := sequenceMeta{controller: "rule", id: rule.ID, name: rule.Name, deviceSN: sn, reason: spec.Summary()}
 	started := s.controllers.runs.start(context.WithoutCancel(ctx), rule.ID, func(rctx context.Context) {
 		err := s.runSequence(rctx, "rule", meta, spec.Actions)
+		defer s.teslaSessionRuleFired(rctx, rule.ID)
 		s.controllers.mu.Lock()
 		defer s.controllers.mu.Unlock()
 		cur, gerr := s.Store.Get("automation_rules", rule.ID)
@@ -240,6 +249,9 @@ func (s *Server) fireRule(ctx context.Context, rule automation.Rule, spec automa
 		return
 	}
 	row["last_state"], row["last_fired"], row["last_error"] = true, now, nil
+	if rule.Once {
+		row["enabled"], row["disarmed_at"] = false, now
+	}
 	record := map[string]any{"id": store.ID(), "ts": now, "fired_at": now, "decided_at": now, "controller": "rule", "rule_id": rule.ID, "rule_name": rule.Name, "trigger": "conditions", "reason": spec.Summary(), "steps": len(spec.Actions), "jackery_sn": sn}
 	if err := s.Store.Put("automation_decisions", str(record, "id"), sn, record); err != nil {
 		s.Store.App.Logger().Error("persist rule firing", "error", err)

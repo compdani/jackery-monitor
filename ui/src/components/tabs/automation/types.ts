@@ -20,6 +20,8 @@ export type Rule = {
   conditions?: RuleCondition[];
   actions?: RuleAction[];
   cooldown_s?: number;
+  once?: boolean;
+  disarmed_at?: number;
   summary?: string;
 };
 

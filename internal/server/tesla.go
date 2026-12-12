@@ -102,6 +102,9 @@ func (s *Server) teslaRoutes(w http.ResponseWriter, r *http.Request, b map[strin
 	}
 	svc := s.teslaSvc()
 	route := r.Method + " " + strings.TrimPrefix(p, "/api/tesla")
+	if s.teslaSessionRoutes(w, r, route, b) {
+		return true
+	}
 	if id, ok := strings.CutPrefix(route, "DELETE /charge_entries/"); ok {
 		s.teslaDeleteChargeEntry(w, id)
 		return true
@@ -211,8 +214,21 @@ func (s *Server) teslaRoutes(w http.ResponseWriter, r *http.Request, b map[strin
 		}
 		jsonOut(w, 200, out)
 	case "POST /charging/poll":
-		svc.Kick()
-		jsonOut(w, 202, map[string]any{"ok": true})
+		// A manual check runs now (even with background polling off) and
+		// wakes the car unless {"wake": false}.
+		wake := b["wake"] != false
+		ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+		defer cancel()
+		sample, err := svc.CheckNow(ctx, wake)
+		if errors.Is(err, tesla.ErrAsleep) {
+			jsonOut(w, 200, map[string]any{"ok": true, "state": "asleep"})
+			return true
+		}
+		if err != nil {
+			fail(w, 502, err.Error())
+			return true
+		}
+		jsonOut(w, 200, map[string]any{"ok": true, "state": "online", "charge": sample})
 	case "POST /app_token":
 		s.teslaAppToken(w, r, b)
 	default:

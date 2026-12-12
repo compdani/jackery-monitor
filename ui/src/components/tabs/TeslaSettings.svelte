@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { api, apiPost } from '$lib/api';
   import AppleMapsSettings from './AppleMapsSettings.svelte';
+  import TeslaSessionCard from './automation/TeslaSessionCard.svelte';
   import AppUpdatesSettings from './AppUpdatesSettings.svelte';
 
   type Config = {
@@ -60,6 +61,7 @@
     last_poll?: number;
     next_poll?: number;
     last_error?: string;
+    polling_disabled?: boolean;
     refresh_token_expires_at?: number;
     scope?: string;
     charge?: Sample;
@@ -227,9 +229,11 @@
 
   const poll = () =>
     run('Check charging', async () => {
-      await apiPost('/tesla/charging/poll', {});
-      await new Promise((r) => setTimeout(r, 4000));
-      return 'Checked.';
+      const r = await apiPost<{ state?: string; charge?: Sample }>('/tesla/charging/poll', { wake: true });
+      if (r.state === 'asleep') return 'The car is asleep and did not wake up.';
+      const c = r.charge;
+      if (!c) return 'Checked.';
+      return `Car ${c.battery_level ?? '—'}% · ${c.charging_state || 'unknown'}${c.charger_power ? ` · ${c.charger_power} kW` : ''}${c.charge_energy_added ? ` · ${c.charge_energy_added} kWh added` : ''}`;
     });
 
   const makeToken = () =>
@@ -519,6 +523,8 @@
   {/if}
 </section>
 
+<TeslaSessionCard />
+
 <section class="card device-card">
   <div class="card-header">
     <h2>Charging</h2>
@@ -543,6 +549,9 @@
       <button class="btn btn-ghost btn-tiny" type="button" disabled={busy || !status?.connected} onclick={() => chargeCmd('set_charge_limit')}>Set</button>
     </label>
   </div>
+  {#if msg}<p class="hint" style="margin-top:8px" role="status">{msg}</p>{/if}
+  {#if status?.last_error}<p class="hint">Last background check failed: {status.last_error}</p>{/if}
+  {#if status?.polling_disabled}<p class="hint">Background polling is off; charge state updates only when you press Check now.</p>{/if}
   {#if sessions.length === 0}
     <p class="hint" style="margin-top:12px">No charging sessions yet.</p>
   {:else}

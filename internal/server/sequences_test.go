@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
@@ -271,4 +272,67 @@ func TestFeedTransferSplitsExplorerSolar(t *testing.T) {
 	if s.feedTransfer("OTHER", 1000) != 0 {
 		t.Fatal("only the linked Explorer")
 	}
+}
+
+func TestOnceRuleDisarmsAfterFiring(t *testing.T) {
+	s, _ := testServer(t)
+	s.initControllers()
+	sw := &recordingSwitch{}
+	s.controllers.engine.Switch = sw
+	row := map[string]any{"id": "o", "enabled": true, "once": true,
+		"conditions": []any{map[string]any{"source": "device", "device_sn": "A", "metric": "battery_percent", "operator": "<", "value": 10.0}},
+		"actions":    []any{map[string]any{"kind": "kasa", "kasa_host": "p", "on": true}}}
+	_ = s.Store.Put("automation_rules", "o", "", row)
+	ctx := context.Background()
+	s.evaluateRules(ctx, "A", map[string]any{"battery_percent": 5.0})
+	waitFor(t, func() bool { return len(sw.snapshot()) == 1 && !s.controllers.runs.running("o") })
+	got, _ := s.Store.Get("automation_rules", "o")
+	if got["enabled"] != false {
+		t.Fatalf("once rule should disarm: %v", got)
+	}
+	s.evaluateRules(ctx, "A", map[string]any{"battery_percent": 50.0})
+	s.evaluateRules(ctx, "A", map[string]any{"battery_percent": 5.0})
+	time.Sleep(50 * time.Millisecond)
+	if len(sw.snapshot()) != 1 {
+		t.Fatal("disarmed rule fired again")
+	}
+}
+
+func TestTeslaSessionArmsRulesAndEndsOnFire(t *testing.T) {
+	s, h := testServer(t)
+	token := contractToken(t, h)
+	s.initControllers()
+	sw := &recordingSwitch{}
+	s.controllers.engine.Switch = sw
+	row := map[string]any{"id": "stop", "name": "Explorer floor", "enabled": false,
+		"conditions": []any{map[string]any{"source": "device", "device_sn": "X", "metric": "battery_percent", "operator": "<=", "value": 10.0}},
+		"actions":    []any{map[string]any{"kind": "kasa", "kasa_host": "p", "on": false}}}
+	_ = s.Store.Put("automation_rules", "stop", "", row)
+	v := contractJSON(t, h, "POST", "/api/tesla/session/start", `{"source_sn":"X","rule_ids":["stop"]}`, token, 200)
+	if v["active"] != true {
+		t.Fatal(v)
+	}
+	contractJSON(t, h, "POST", "/api/tesla/session/start", `{"source_sn":"X","rule_ids":["stop"]}`, token, 409)
+	if r, _ := s.Store.Get("automation_rules", "stop"); r["enabled"] != true {
+		t.Fatal("session should arm its rules")
+	}
+	time.Sleep(1100 * time.Millisecond) // the entry needs a positive span
+	s.evaluateRules(context.Background(), "X", map[string]any{"battery_percent": 9.0})
+	waitFor(t, func() bool { return !s.teslaSession().Active })
+	sess := s.teslaSession()
+	if r, _ := s.Store.Get("automation_rules", "stop"); r["enabled"] != false {
+		t.Fatal("session end should disarm its rules")
+	}
+	entry, err := s.Store.Get(chargeEntries, sess.EntryID)
+	if err != nil || entry["pending"] != true || entry["source_sn"] != "X" {
+		t.Fatalf("pending entry %v %v", entry, err)
+	}
+	// Filling in the kWh clears pending.
+	entry["charged_kwh"] = 7.5
+	b, _ := json.Marshal(entry)
+	saved := contractJSON(t, h, "POST", "/api/tesla/charge_entries", string(b), token, 200)
+	if saved["entry"].(map[string]any)["pending"] == true {
+		t.Fatal(saved)
+	}
+	contractJSON(t, h, "POST", "/api/tesla/session/end", ``, token, 409)
 }

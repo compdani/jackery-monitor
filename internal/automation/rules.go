@@ -26,6 +26,9 @@ type Rule struct {
 	Conditions []Condition `json:"conditions,omitempty"`
 	Actions    []Action    `json:"actions,omitempty"`
 	CooldownS  float64     `json:"cooldown_s,omitempty"`
+	// Once disarms (disables) the rule after it fires: arm it, it watches
+	// until triggered, then stops.
+	Once bool `json:"once,omitempty"`
 }
 
 // IsLegacy reports whether the rule uses only the original single

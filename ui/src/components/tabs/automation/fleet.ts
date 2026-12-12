@@ -39,3 +39,44 @@ export function portsFor(sn: string): string[] {
       return ['ac', 'dc', 'usb', 'car'];
   }
 }
+
+const metricLabel: Record<string, string> = {
+  battery_percent: '%',
+  solar_input_w: 'W solar',
+  output_power_w: 'W output',
+  ac_input_w: 'W AC in',
+  input_power_w: 'W input',
+};
+
+/** Readable rule summary with device names instead of serials. */
+export function ruleSummary(rule: {
+  match?: string;
+  conditions?: { source: string; device_sn?: string; metric: string; operator: string; value: number }[];
+  actions?: { kind: string; device_sn?: string; port?: string; kasa_host?: string; on?: boolean; command?: string; percent?: number; seconds?: number }[];
+}): string {
+  const conds = (rule.conditions || []).map((c) => {
+    if (c.source === 'tesla') {
+      if (c.metric === 'battery_level') return `Tesla ${c.operator} ${c.value}%`;
+      const what = c.metric === 'charging' ? 'charging' : 'plugged in';
+      return c.value >= 1 ? `Tesla ${what}` : `Tesla not ${what}`;
+    }
+    const unit = metricLabel[c.metric] || c.metric;
+    return unit === '%' ? `${deviceName(c.device_sn)} ${c.operator} ${c.value}%` : `${deviceName(c.device_sn)} ${c.operator} ${c.value} ${unit}`;
+  });
+  const steps = (rule.actions || []).map((a) => {
+    const onOff = a.on ? 'on' : 'off';
+    switch (a.kind) {
+      case 'wait':
+        return `wait ${a.seconds}s`;
+      case 'tesla':
+        return a.command === 'set_charge_limit' ? `Tesla limit ${a.percent}%` : a.command === 'charge_start' ? 'start Tesla charging' : 'stop Tesla charging';
+      case 'kasa':
+        return `plug ${a.kasa_host} ${onOff}`;
+      case 'siseli_load':
+        return `${deviceName(a.device_sn)} load ${onOff}`;
+      default:
+        return `${deviceName(a.device_sn)} ${(a.port || '').toUpperCase()} ${onOff}`;
+    }
+  });
+  return `When ${conds.join(rule.match === 'any' ? ' or ' : ' and ')} → ${steps.join(' → ')}`;
+}

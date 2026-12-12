@@ -47,6 +47,9 @@ func (s *Service) Poll(ctx context.Context) {
 }
 
 func (s *Service) setPollResult(state string, err error) {
+	if err != nil && s.Store != nil {
+		s.Store.App.Logger().Warn("tesla poll", "error", err)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.lastPoll = time.Now()
@@ -101,25 +104,7 @@ func (s *Service) PollOnce(ctx context.Context) time.Duration {
 		return idle
 	}
 	s.setPollResult("online", nil)
-	s.mu.Lock()
-	s.lastSample = &sample
-	s.mu.Unlock()
-
-	if sample.PluggedIn() || active {
-		if m, err := toMap(sample); err == nil {
-			_ = s.Store.Put("tesla_samples", fmt.Sprintf("%s:%d", cfg.VIN, sample.TS), cfg.VIN, m)
-		}
-	}
-	finished := tr.Observe(sample)
-	for _, sess := range []*tesla.Session{finished, tr.Current} {
-		if sess == nil {
-			continue
-		}
-		if m, err := toMap(sess); err == nil {
-			m["ts"] = float64(sess.StartTS)
-			_ = s.Store.Put("tesla_sessions", sess.Key, cfg.VIN, m)
-		}
-	}
+	s.record(cfg, tr, sample, active)
 	if tr.Current != nil && sample.Charging() {
 		return charging
 	}
@@ -180,3 +165,59 @@ func (s *Service) Sessions(limit int) (map[string]any, error) {
 }
 
 func round2(v float64) float64 { return float64(int64(v*100+0.5)) / 100 }
+
+// record keeps sample as the latest reading, stores it while plugged in (or
+// during an open session) and feeds the session tracker.
+func (s *Service) record(cfg tesla.Config, tr *tesla.Tracker, sample tesla.ChargeSample, active bool) {
+	s.mu.Lock()
+	s.lastSample = &sample
+	s.mu.Unlock()
+	if sample.PluggedIn() || active {
+		if m, err := toMap(sample); err == nil {
+			_ = s.Store.Put("tesla_samples", fmt.Sprintf("%s:%d", cfg.VIN, sample.TS), cfg.VIN, m)
+		}
+	}
+	finished := tr.Observe(sample)
+	for _, sess := range []*tesla.Session{finished, tr.Current} {
+		if sess == nil {
+			continue
+		}
+		if m, err := toMap(sess); err == nil {
+			m["ts"] = float64(sess.StartTS)
+			_ = s.Store.Put("tesla_sessions", sess.Key, cfg.VIN, m)
+		}
+	}
+}
+
+// CheckNow reads charge state once, on demand, whether or not background
+// polling is enabled. With wake it wakes a sleeping car first (a billable
+// wake); without it an asleep car returns tesla.ErrAsleep.
+func (s *Service) CheckNow(ctx context.Context, wake bool) (tesla.ChargeSample, error) {
+	cfg, err := s.Config()
+	if err != nil || cfg.VIN == "" {
+		return tesla.ChargeSample{}, errors.New("tesla not configured")
+	}
+	c, err := s.Client(cfg, false)
+	if err != nil {
+		return tesla.ChargeSample{}, err
+	}
+	if wake {
+		if err := c.Wake(ctx); err != nil {
+			s.setPollResult("", err)
+			return tesla.ChargeSample{}, fmt.Errorf("wake: %w", err)
+		}
+	}
+	sample, err := c.ChargeState(ctx)
+	if errors.Is(err, tesla.ErrAsleep) {
+		s.setPollResult("asleep", nil)
+		return sample, err
+	}
+	if err != nil {
+		s.setPollResult("", err)
+		return sample, err
+	}
+	s.setPollResult("online", nil)
+	tr := s.trackerFor(cfg)
+	s.record(cfg, tr, sample, tr.Current != nil && tr.Current.Active)
+	return sample, nil
+}
