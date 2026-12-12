@@ -48,6 +48,40 @@ cost depends on existing history and storage speed. Benchmarks in
 hardware latency still needs measurement.
 
 
+## Internal transfers (JJN → Explorer)
+
+JJN's Load output feeds the Explorer 2000 Plus through the Explorer's solar
+input. Without a correction, energy that came from JJN's battery would be
+counted again as Explorer solar.
+
+When the topology's feed link is on (`explorer_sn` fed by `feeder_sn`) and
+the feeder's Load is on, `persistObservation` handles the Explorer's samples
+like this:
+
+- It stores `transfer_in_w = min(Explorer solar_input_w, JJN siseli_output_w)`.
+- It subtracts that amount from the sample's `solar_input_w` and `solar_w`.
+- It leaves `input_power_w` unchanged, because the energy really did charge
+  the Explorer.
+
+"Load on" means one of two things:
+- a Load write made in the last 10 minutes, or
+- otherwise, the cached portal setting.
+
+`energy_minutes.transfer_in_wh` integrates the transfer. Savings ignore it,
+so it counts as neither solar nor grid. Only samples written after this
+change are split: older history keeps its original classification.
+
+## Calendar months and reports
+
+`GET /api/energy/totals?months=N` (1–36) adds `months`: one entry per local
+calendar month, newest first. Each has totals, `transfer_in_wh` and savings.
+Months are opt-in because the tab polls totals.
+
+`POST /api/reports/generate` takes either `{month: "YYYY-MM"}`, `{year}` or
+`{from, to}`, plus `devices` and `sections` (energy, tesla, automations). It
+builds the report on demand, and `?format=csv` returns CSV. Presets are
+stored in `settings: report_presets`.
+
 ## Realtime transport
 
 PocketBase's native SSE broker sends dashboard payloads to authenticated users.

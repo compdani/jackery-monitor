@@ -41,3 +41,4 @@
 @import './backup-forecast.css'; /* backup & restore, status messages, discovery, Forecast tab */
 @import './energy.css'; /* Energy tab, device-switch state, Siseli controls, BLE */
 @import './assistant.css'; /* AI assistant panel */
+@import './controls.css'; /* raw form-control baseline, hints, row spacing, dated lists */

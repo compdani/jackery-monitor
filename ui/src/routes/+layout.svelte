@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { scrollFade } from '$lib/actions/scrollFade';
   import { onMount, setContext } from 'svelte';
   import { afterNavigate, goto } from '$app/navigation';
   import { page } from '$app/state';
@@ -12,7 +13,6 @@
   import { assistant } from '$lib/stores/assistant.svelte';
   import { VALID_TABS, type TabName } from '$lib/types';
   import { ModeWatcher } from 'mode-watcher';
-  import { Button } from '$lib/components/ui/button/index.js';
   import '../app.css';
   import '$lib/styles/global.css';
 
@@ -43,6 +43,12 @@
 
   const isAuthRoute = $derived(AUTH_PATHS.has(page.url.pathname));
   const currentTab = $derived(tabFromPath(page.url.pathname));
+
+  /** On phones the tab row scrolls sideways; keep the current tab in view. */
+  const showActiveTab = (_tab: TabName) => (nav: HTMLElement) => {
+    const on = nav.querySelector<HTMLElement>('.tab.on');
+    if (on) nav.scrollLeft = on.offsetLeft - nav.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2;
+  };
 
   function syncTabFromPath() {
     live.activeTab = tabFromPath(page.url.pathname);
@@ -163,15 +169,12 @@
     <Topbar onSignOut={onSignOut} />
 
     <main>
-      <nav class="tabs flex flex-wrap gap-1 border-b border-border px-2" aria-label="Dashboard tabs">
+      <nav class="tabs" aria-label="Dashboard tabs" {@attach showActiveTab(currentTab)} {@attach scrollFade}>
         {#each tabs as t (t.id)}
-          <Button
-            variant={currentTab === t.id ? 'secondary' : 'ghost'}
-            size="sm"
+          <a
+            class="tab"
+            class:on={currentTab === t.id}
             href={t.href}
-            class="rounded-b-none border-b-2 border-transparent {currentTab === t.id
-              ? 'border-primary'
-              : ''}"
             aria-current={currentTab === t.id ? 'page' : undefined}
             data-tab={t.id}
           >
@@ -179,7 +182,7 @@
             {#if t.id === 'automation' && live.automationDot}
               <span class="tab-dot" title="New AI insights pending"></span>
             {/if}
-          </Button>
+          </a>
         {/each}
       </nav>
 
@@ -191,7 +194,7 @@
     </main>
 
     <footer class="text-muted-foreground">
-      Energy persisted in SQLite{#if username} · {username}{/if}
+      Energy persisted in SQLite{username ? ` · ${username}` : ''}
     </footer>
   </div>
 

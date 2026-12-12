@@ -8,6 +8,34 @@ Pre-1.0 means breaking changes can land in any minor.
 
 ## [Unreleased]
 
+### Added
+- **Multi-step automation rules.** A rule can have several conditions on any
+  devices (Jackery, Siseli, EcoFlow, Tesla), joined with ALL or ANY, and an
+  ordered list of steps that run in the background:
+  - Tesla stop or start charging, or set the charge limit
+  - Jackery or EcoFlow port on/off
+  - Siseli Load on/off
+  - Kasa plug on/off
+  - waits between steps
+
+  Rules also support a cooldown and a "Run now" button, and each step is
+  logged in the rule history. Readings older than 15 minutes never fire a
+  rule. Editing, disabling or deleting a rule cancels a sequence that's still
+  running. Existing single-plug rules work unchanged.
+- **Tesla charge commands:** `POST /api/tesla/charge`, plus Stop, Start and
+  limit buttons on the Tesla page.
+- **Tesla charging controller** (Automation → Controllers). The car can be
+  plugged into the Explorer, with JJN feeding the Explorer through its Load
+  switch, or into the Delta linked to JJN. Each battery has a floor. At a
+  floor the controller runs stop charging → wait → port off.
+- **JJN → Explorer counted as an internal transfer** (`transfer_in_wh`), not
+  as Explorer solar.
+- **Manual Tesla charge log**, reported as charged total, from solar and
+  from the wall, with no loss factor. You enter the Tesla app's raw kWh for
+  a date range; the battery share is detected from history.
+- **Energy tab:** a Monthly card with calendar months, and a Reports view
+  with CSV, print and presets.
+
 ### Fixed
 - Treat Jackery `"logged in elsewhere"` replies as session contention and
   reclaim that session after a fixed 60s (instead of exponential backoff up

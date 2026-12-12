@@ -10,26 +10,18 @@
     <span class="hint">{a.kasa.length} saved</span>
   </div>
   {#if !a.kasa.length}
-    <p class="hint">No saved Kasa plugs yet.</p>
+    <p class="empty-note">No saved Kasa plugs yet.</p>
   {:else}
-    <ul class="device-params-list" style="list-style:none; padding:0; margin:0">
+    <ul class="kasa-list">
       {#each a.kasa as d (d.host)}
-        <li
-          style="display:flex; gap:12px; align-items:center; justify-content:space-between; padding:8px 0; border-bottom:1px solid var(--border-soft)"
-        >
-          <div>
-            <strong>{d.alias || d.host}</strong>
-            <div class="hint">
-              {d.host} · {d.online ? 'online' : 'offline'} · {d.is_on ? 'ON' : 'OFF'}
-              {#if d.error} · {d.error}{/if}
-            </div>
+        <li class="kasa-row plug">
+          <span class="kr-state {d.online ? (d.is_on ? 'on' : 'off') : 'offline'}">{d.online ? (d.is_on ? 'On' : 'Off') : '—'}</span>
+          <div class="kr-name">
+            <span class="kr-alias">{d.alias || d.host}</span>
+            <span class="kr-meta">{d.host} · {d.online ? 'online' : 'offline'}</span>
+            {#if d.error}<span class="kr-error">{d.error}</span>{/if}
           </div>
-          <button
-            class="btn btn-ghost"
-            type="button"
-            disabled={a.busy}
-            onclick={() => a.toggleKasa(d)}
-          >
+          <button class="btn btn-ghost" type="button" disabled={a.busy} onclick={() => a.toggleKasa(d)}>
             Turn {d.is_on ? 'off' : 'on'}
           </button>
         </li>
@@ -39,7 +31,7 @@
   <button
     class="btn btn-ghost"
     type="button"
-    style="margin-top:10px"
+    style="margin-top:14px"
     disabled={a.busy}
     onclick={a.loadKasa}
   >
@@ -76,3 +68,7 @@
     <p class="hint" style="margin-top:10px" role="status">{a.kasaCredMsg}</p>
   {/if}
 </section>
+
+<style>
+  .plug { grid-template-columns: auto minmax(0, 1fr) auto; }
+</style>

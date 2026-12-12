@@ -42,7 +42,7 @@
 
 <main class="auth-page">
     <Card.Root class="login-card w-full max-w-md border-border bg-card">
-      <form class="flex flex-col gap-3 p-1" autocomplete="on" onsubmit={authenticate}>
+      <form class="flex flex-col gap-4 p-1" autocomplete="on" onsubmit={authenticate}>
         <Card.Header class="px-0 pt-0">
           <div class="login-brand">
             <span class="logo-dot"></span>
@@ -55,7 +55,7 @@
           </Card.Description>
         </Card.Header>
 
-        <div class="grid gap-2">
+        <div class="flex flex-col gap-1.5">
           <Label for="auth-user">Username</Label>
           <Input
             id="auth-user"
@@ -66,7 +66,7 @@
             required
           />
         </div>
-        <div class="grid gap-2">
+        <div class="flex flex-col gap-1.5">
           <Label for="auth-pass">Password</Label>
           <Input
             id="auth-pass"
@@ -79,7 +79,7 @@
           />
         </div>
         {#if mode === 'setup'}
-          <div class="grid gap-2">
+          <div class="flex flex-col gap-1.5">
             <Label for="auth-confirm">Confirm password</Label>
             <Input
               id="auth-confirm"
@@ -103,10 +103,6 @@
         <p class="login-foot text-muted-foreground">
           Stored locally on this Raspberry Pi. Sessions last 30 days.
         </p>
-
-        {#if mode === 'setup'}
-          <p class="hint">Local backup restore during setup is pending migration.</p>
-        {/if}
       </form>
     </Card.Root>
 </main>

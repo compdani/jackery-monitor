@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { scrollFade } from '$lib/actions/scrollFade';
   import { onMount } from 'svelte';
   import { api } from '$lib/api';
   import { live } from '$lib/stores/live.svelte';
@@ -143,7 +144,7 @@
       <input type="checkbox" bind:checked={accuracyShowLongLeads} />
       Show longer leads (&gt;24h)
     </label>
-    <div class="table-scroll" style="max-height:320px">
+    <div {@attach scrollFade} class="table-scroll" style="max-height:320px">
       <table class="acc-table">
         <thead>
           <tr>

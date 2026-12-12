@@ -3,7 +3,7 @@
 import { api, apiPost } from '$lib/api';
 import { live } from '$lib/stores/live.svelte';
 import { getString, setString, KEYS } from '$lib/prefs';
-import type { DecisionRow, KasaDevice, Rule, Subtab, Suggestion } from './types';
+import type { DecisionRow, KasaDevice, Rule, RuleFiring, Subtab, Suggestion } from './types';
 
 export function createAutomation() {
   let subtab = $state<Subtab>(
@@ -58,9 +58,8 @@ export function createAutomation() {
   let ruleAction = $state<'on' | 'off'>('on');
   let ruleMsg = $state('');
   let historyRuleId = $state<string | null>(null);
-  let ruleFirings = $state.raw<
-    { fired_at?: number; action?: string; soc_at_fire?: number; reason?: string }[]
-  >([]);
+  let ruleFirings = $state.raw<RuleFiring[]>([]);
+  let historyLoading = $state(false);
 
   // Insights
   let insights = $state.raw<{
@@ -201,21 +200,18 @@ export function createAutomation() {
     }
   }
 
+  // Loads don't set `busy`: it disables every button, and the slowest of
+  // these (the advisor's suggestions) can take a long time on the Pi.
   async function refreshAll() {
-    busy = true;
     msg = '';
-    try {
-      await Promise.all([
-        loadRules(),
-        loadKasa(),
-        loadKasaCreds(),
-        loadSmart(),
-        loadSolar(),
-        loadInsights(),
-      ]);
-    } finally {
-      busy = false;
-    }
+    await Promise.all([
+      loadRules(),
+      loadKasa(),
+      loadKasaCreds(),
+      loadSmart(),
+      loadSolar(),
+      loadInsights(),
+    ]);
   }
 
   /** Initial load + listeners; returns the cleanup. Call from the tab's onMount. */
@@ -451,18 +447,18 @@ export function createAutomation() {
   }
 
   async function showRuleHistory(rule: Rule) {
-    busy = true;
     historyRuleId = rule.id;
+    historyLoading = true;
     try {
       const j = await api<{
-        firings?: { fired_at?: number; action?: string; soc_at_fire?: number; reason?: string }[];
+        firings?: RuleFiring[];
       }>(`/automation/rules/${encodeURIComponent(rule.id)}/history?days=30`);
       ruleFirings = j.firings || [];
     } catch (err) {
       ruleFirings = [];
       msg = err instanceof Error ? err.message : 'History failed';
     } finally {
-      busy = false;
+      historyLoading = false;
     }
   }
 
@@ -494,7 +490,12 @@ export function createAutomation() {
 
   function fmtFired(ts?: number | null) {
     if (ts == null) return 'never';
-    return new Date(ts * 1000).toLocaleString();
+    return new Date(ts * 1000).toLocaleString([], {
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
   }
 
   function statusLine(st: Record<string, unknown> | null): string {
@@ -701,6 +702,9 @@ export function createAutomation() {
     set historyRuleId(v) {
       historyRuleId = v;
     },
+    get historyLoading() {
+      return historyLoading;
+    },
     get ruleFirings() {
       return ruleFirings;
     },
@@ -744,6 +748,7 @@ export function createAutomation() {
     toggleKasa,
     saveKasaCreds,
     toggleRule,
+    reloadRules: loadRules,
     createRule,
     deleteRule,
     showRuleHistory,

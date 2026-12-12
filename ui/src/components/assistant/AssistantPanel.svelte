@@ -133,6 +133,7 @@
         >
           <SettingsIcon class="size-4" />
         </Button>
+        {#if assistant.models.length || assistant.model}
         <select
           class="asst-select asst-model-select"
           title="Model"
@@ -142,13 +143,14 @@
             assistant.model = (e.currentTarget as HTMLSelectElement).value;
           }}
         >
-          {#if !assistant.models.length && assistant.model}
-            <option value={assistant.model}>{assistant.model}</option>
+          {#if assistant.model && !assistant.models.some((m) => m.id === assistant.model)}
+            <option value={assistant.model}>{assistant.model.replace('[1m]', ' (1M)')}</option>
           {/if}
           {#each assistant.models as m (m.id)}
             <option value={m.id}>{m.label}</option>
           {/each}
         </select>
+        {/if}
       </div>
     </header>
 

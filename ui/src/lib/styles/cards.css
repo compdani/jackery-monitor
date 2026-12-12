@@ -27,14 +27,14 @@
   transition: box-shadow .2s;
 }
 .grab-handle {
-  position: absolute; top: 12px; left: 12px;
-  width: 22px; height: 22px;
+  position: absolute; top: 2px; left: 50%;
+  width: 36px; height: 18px; margin-left: -18px;
   display: flex; align-items: center; justify-content: center;
   cursor: grab;
   color: var(--text-mute);
   border-radius: 4px;
   z-index: 5;
-  opacity: 0.4;
+  opacity: 0.55;
   transition: opacity .2s, background .2s;
   user-select: none;
   touch-action: none;
@@ -42,10 +42,16 @@
 .grab-handle:hover { opacity: 1; background: var(--bg-elev-2); }
 .grab-handle:active { cursor: grabbing; }
 .grab-handle::before {
-  content: "⋮⋮";
-  font-size: 14px;
-  letter-spacing: -2px;
-  line-height: 1;
+  content: "";
+  width: 20px; height: 4px;
+  border-radius: 999px;
+  background: currentColor;
+}
+/* With a mouse the handle only shows while the card is hovered. */
+@media (hover: hover) {
+  .grab-handle { opacity: 0; }
+  [data-card]:hover > .grab-handle { opacity: 0.6; }
+  [data-card] > .grab-handle:hover { opacity: 1; }
 }
 .sortable-ghost {
   opacity: 0.35;
@@ -166,9 +172,9 @@
   opacity: 0.18;            /* idle = faint guide */
   transition: opacity .3s, stroke .3s, filter .3s;
 }
-.flow-channel.solar { stroke: #fbbf24; }
-.flow-channel.grid  { stroke: #fb923c; }
-.flow-channel.load  { stroke: #cbd5e1; }
+.flow-channel.solar { stroke: var(--flow-solar); }
+.flow-channel.grid  { stroke: var(--flow-grid); }
+.flow-channel.load  { stroke: var(--flow-load); }
 .flow-channel.active {
   opacity: 0.55;
   filter: drop-shadow(0 0 6px var(--flow-glow, rgba(255,255,255,.25)));
@@ -188,15 +194,15 @@
   filter: drop-shadow(0 0 6px var(--dot-glow, rgba(255,255,255,.7)));
 }
 .flow-dot.solar circle {
-  fill: #fbbf24;
+  fill: var(--flow-solar);
   --dot-glow: rgba(251, 191, 36, 0.85);
 }
 .flow-dot.grid circle {
-  fill: #fb923c;
+  fill: var(--flow-grid);
   --dot-glow: rgba(251, 146, 60, 0.85);
 }
 .flow-dot.load circle {
-  fill: #f1f5f9;
+  fill: var(--flow-load);
   --dot-glow: rgba(241, 245, 249, 0.75);
 }
 
@@ -208,40 +214,33 @@
   transition: stroke .25s, fill .25s;
 }
 .flow-node.solar.active {
-  stroke: #fbbf24;
-  fill: rgba(251, 191, 36, 0.08);
+  stroke: var(--flow-solar);
+  fill: color-mix(in srgb, var(--flow-solar) 10%, var(--card));
 }
 .flow-node.grid.active {
-  stroke: #fb923c;
-  fill: rgba(251, 146, 60, 0.08);
+  stroke: var(--flow-grid);
+  fill: color-mix(in srgb, var(--flow-grid) 10%, var(--card));
 }
 .flow-node.load.active {
-  stroke: #cbd5e1;
-  fill: rgba(203, 213, 225, 0.06);
+  stroke: var(--flow-load);
+  fill: color-mix(in srgb, var(--flow-load) 10%, var(--card));
 }
 /* Battery node: green when charging (input > output), amber when
    discharging, neutral when idle. Class set by renderPowerFlow. */
 .flow-node.battery {
-  fill: rgba(74, 222, 128, 0.06);
+  fill: var(--card);
   stroke: var(--text-mute);
 }
 .flow-node.battery.charging {
-  stroke: #4ade80;
-  fill: rgba(74, 222, 128, 0.10);
+  stroke: var(--pow-green);
+  fill: color-mix(in srgb, var(--pow-green) 10%, var(--card));
 }
 .flow-node.battery.discharging {
-  stroke: #fbbf24;
-  fill: rgba(251, 191, 36, 0.08);
+  stroke: var(--pow-amber);
+  fill: color-mix(in srgb, var(--pow-amber) 8%, var(--card));
 }
 
-.flow-icon {
-  font-size: 30px;
-  text-anchor: middle;
-  dominant-baseline: central;
-  fill: var(--text);
-  pointer-events: none;
-}
-.flow-icon.house { font-size: 36px; }
+.flow-icon { color: var(--text); pointer-events: none; }
 .flow-soc {
   font-size: 26px;
   font-weight: 600;
@@ -278,35 +277,17 @@
   letter-spacing: 0.02em;
   pointer-events: none;
 }
-.flow-eta.charging    { fill: #4ade80; }
-.flow-eta.discharging { fill: #fbbf24; }
-@media (max-width: 720px) {
-  /* Same scale-up logic as the rest of the diagram (viewBox 1000x300
-     at iPhone width ≈340 → content scale ~0.34). 22 SVG units ≈ 7.5
-     CSS px, just enough to read the timer below the SOC numeral. */
-  .flow-eta { font-size: 22px; }
-}
+.flow-eta.charging    { fill: var(--pow-green); }
+.flow-eta.discharging { fill: var(--pow-amber); }
 
-/* iPhone / narrow-viewport legibility for the flow diagram.
-   The SVG has viewBox 0 0 1000 300 and renders at the card's full
-   width (~340px on iPhone), giving a content scale ≈0.34. Default
-   font-sizes (11 / 16 / 26 SVG-units) become 3.7 / 5.4 / 8.8 actual
-   px — unreadable. Bump them ~1.8–2× on small screens so the SOC
-   number, the wattages, and the SOLAR/GRID/BATTERY/LOADS labels are
-   all clearly readable without redesigning the diagram. The icons
-   get the same treatment so they read as proper symbols, not dots.
-   Bumps stay below the gap between nodes/labels so nothing collides. */
-@media (max-width: 720px) {
-  .flow-label { font-size: 22px; }
-  .flow-w    { font-size: 30px; font-weight: 600; }
-  .flow-soc  { font-size: 48px; }
-  .flow-icon { font-size: 44px; }
-  .flow-icon.house { font-size: 52px; }
-  /* Beef up the channel + dot a touch so the line doesn't look
-     anemic next to the larger labels. */
-  .flow-channel { stroke-width: 11; }
-  .flow-dot circle { r: 8; }
-}
+/* Phones get their own node layout (see HeroGrid) drawn near 1:1, so the
+   text needs no scale-up, only sizes that suit the smaller circles. */
+.power-flow-svg.narrow { aspect-ratio: 360 / 290; }
+.narrow .flow-soc { font-size: 22px; }
+.narrow .flow-w { font-size: 15px; font-weight: 600; }
+.narrow .flow-eta { font-size: 12px; }
+.narrow .flow-channel { stroke-width: 6; }
+.card-eyebrow .hint { font-size: 12px; text-transform: none; letter-spacing: 0; }
 .card-eyebrow {
   display: flex;
   align-items: center;
@@ -342,8 +323,8 @@
   flex-direction: column;
   gap: 2px;
   padding: 6px 10px;
-  border: 1px solid color-mix(in srgb, #fbbf24 35%, transparent);
-  background: color-mix(in srgb, #fbbf24 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--flow-solar) 35%, transparent);
+  background: color-mix(in srgb, var(--flow-solar) 10%, transparent);
   border-radius: 8px;
   min-width: 5.5rem;
 }
@@ -354,7 +335,7 @@
 .flow-solar-chip .chip-w {
   font-size: 14px;
   font-variant-numeric: tabular-nums;
-  color: #fbbf24;
+  color: var(--flow-solar);
 }
 .flow-solar-chip.source-ecoflow {
   border-color: color-mix(in srgb, #34d399 40%, transparent);
@@ -487,7 +468,7 @@
 .card-header .hint { font-size: 12px; color: var(--text-mute); }
 
 .forecast-input {
-  background: var(--bg);
+  background-color: var(--bg);
   border: 1px solid var(--border);
   color: var(--text);
   border-radius: var(--radius-sm);
@@ -551,9 +532,13 @@ input.forecast-input[type="password"] { min-width: 12em; flex: 1; }
 .card.collapsible .collapsible-chevron {
   display: inline-block;
   transition: transform .2s;
-  color: var(--text-mute);
-  font-size: 14px;
-  margin-left: 4px;
+  color: var(--text-dim);
+  /* The ▾ character is tiny in most fonts, so draw the arrow instead. */
+  font-size: 0;
+  width: 16px; height: 16px;
+  flex: 0 0 auto;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 .card.collapsible:not(.collapsed) .collapsible-header {
   margin-bottom: 14px;
@@ -561,16 +546,14 @@ input.forecast-input[type="password"] { min-width: 12em; flex: 1; }
 .card.collapsible.collapsed .collapsible-chevron {
   transform: rotate(-90deg);
 }
+/* !important: some bodies carry an inline display. */
 .card.collapsible.collapsed > :not(.collapsible-header) {
-  display: none;
+  display: none !important;
 }
-/* Device tab: keep the header status beside the chevron, not centred. */
-.device-card.collapsible .collapsible-header {
-  gap: 10px;
-}
-.device-card.collapsible .collapsible-header > h2 {
-  margin-right: auto;
-}
+/* Keep the header status beside the chevron, not centred. */
+.card.collapsible .collapsible-header { flex-wrap: nowrap; }
+.card.collapsible .collapsible-header > h2 { margin-right: auto; }
+.card.collapsible .collapsible-header > .hint { text-align: right; }
 .card.collapsible .collapsible-header:hover .collapsible-chevron {
   color: var(--text);
 }

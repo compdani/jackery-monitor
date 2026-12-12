@@ -412,7 +412,7 @@
       </label>
       <fieldset class="auto-field roles-field" style="grid-column:1/-1" disabled={!efSiseli}>
         <legend class="auto-label">Roles when linked</legend>
-        <span style="display:flex; gap:14px; flex-wrap:wrap">
+        <span class="check-row">
           {#each EF_ROLES as r (r)}
             <label><input type="checkbox" bind:checked={efRoles[r]} /> {r}</label>
           {/each}

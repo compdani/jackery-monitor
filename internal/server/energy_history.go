@@ -80,6 +80,19 @@ func (s *Server) energyReadNow(w http.ResponseWriter, r *http.Request) bool {
 	}
 	if path == "/api/energy/totals" {
 		out, err := s.energyTotals(sn, now, offset)
+		if err == nil {
+			// Calendar months are opt-in (?months=N): the tab polls totals.
+			months := 0
+			if v, e := strconv.Atoi(r.URL.Query().Get("months")); e == nil {
+				months = max(0, min(36, v))
+			}
+			if months > 0 {
+				var list []map[string]any
+				if list, err = s.energyMonths(sn, months, time.Unix(int64(now), 0)); err == nil {
+					out["months"] = list
+				}
+			}
+		}
 		if errors.Is(err, store.ErrEnergyBuilding) {
 			jsonOut(w, 202, map[string]any{"building": true, "device_sn": sn})
 		} else if err != nil {

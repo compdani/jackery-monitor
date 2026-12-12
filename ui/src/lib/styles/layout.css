@@ -29,7 +29,16 @@ main {
   flex-wrap: nowrap;
   max-width: 100%;
   -webkit-overflow-scrolling: touch;
-  scrollbar-width: thin;
+  scrollbar-width: none;
+}
+@media (max-width: 720px) {
+  /* Runs to both screen edges; controls.css fades whichever side scrolls. */
+  .tabs {
+    margin: 0 -16px 14px;
+    padding: 0 16px;
+    max-width: none;
+  }
+  .tabs .tab { padding: 10px 12px; font-size: 14px; }
 }
 
 /* Sub-tabs inside the Settings panel — visually distinct from the
@@ -42,12 +51,13 @@ main {
   display: flex;
   gap: 6px;
   padding: 4px;
-  margin-bottom: 22px;
+  align-self: flex-start;
+  max-width: 100%;
   background: var(--bg-elev-2, rgba(255,255,255,.03));
   border: 1px solid var(--border, rgba(255,255,255,.08));
   border-radius: 10px;
   overflow-x: auto;
-  scrollbar-width: thin;
+  scrollbar-width: none;
 }
 .settings-subtab {
   flex: 0 0 auto;
@@ -64,13 +74,14 @@ main {
 }
 .settings-subtab:hover { color: var(--text); }
 .settings-subtab.on {
-  color: var(--bg);
+  color: var(--pow-on-green);
   background: var(--pow-green);
   border-color: var(--pow-green);
 }
 @media (max-width: 720px) {
   .settings-subtabs { padding: 3px; gap: 3px; }
-  .settings-subtab { font-size: 12px; padding: 7px 12px; }
+  .settings-subtab { flex: 1 1 auto; font-size: 13px; padding: 8px 7px; }
+  .settings-subtabs { align-self: stretch; }
 }
 
 /* Automation sub-tabs.
@@ -82,12 +93,13 @@ main {
   display: flex;
   gap: 6px;
   padding: 4px;
-  margin-bottom: 22px;
+  align-self: flex-start;
+  max-width: 100%;
   background: var(--bg-elev-2, rgba(255,255,255,.03));
   border: 1px solid var(--border, rgba(255,255,255,.08));
   border-radius: 10px;
   overflow-x: auto;
-  scrollbar-width: thin;
+  scrollbar-width: none;
 }
 .automation-subtab {
   flex: 0 0 auto;
@@ -104,13 +116,14 @@ main {
 }
 .automation-subtab:hover { color: var(--text); }
 .automation-subtab.on {
-  color: var(--bg);
+  color: var(--pow-on-green);
   background: var(--pow-green);
   border-color: var(--pow-green);
 }
 @media (max-width: 720px) {
   .automation-subtabs { padding: 3px; gap: 3px; }
-  .automation-subtab { font-size: 12px; padding: 7px 12px; }
+  .automation-subtab { flex: 1 1 auto; font-size: 13px; padding: 8px 10px; }
+  .automation-subtabs { align-self: stretch; }
 }
 
 /* Collapsed history list: shows the latest decision plus a button that
@@ -278,6 +291,7 @@ main {
 .tab:hover { color: var(--text); }
 .tab.on {
   color: var(--text);
+  font-weight: 600;
   border-bottom-color: var(--pow-green);
 }
 .tab-dot {

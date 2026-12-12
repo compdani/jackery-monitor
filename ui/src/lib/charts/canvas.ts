@@ -8,6 +8,12 @@ export const SERIES_COLORS = {
   input: '#38bdf8',
 } as const;
 
+const SERIES_COLORS_LIGHT = {
+  battery: '#b45309',
+  output: '#15803d',
+  input: '#0369a1',
+} as const;
+
 export type SeriesVisible = {
   battery?: boolean;
   output?: boolean;
@@ -110,10 +116,14 @@ export function setSeriesVisible(chart: string, series: SeriesVisible) {
   _seriesVisible[chart] = { ..._seriesVisible[chart], ...series };
 }
 
+/** Fired on `document` when a legend shows or hides a series; mounted charts repaint. */
+const SERIES_EVENT = 'chart-series-toggled';
+
 export function toggleSeries(chart: string, series: keyof SeriesVisible): boolean {
   const cur: SeriesVisible = { ...(_seriesVisible[chart] || {}) };
   cur[series] = !cur[series];
   _seriesVisible[chart] = cur;
+  document.dispatchEvent(new Event(SERIES_EVENT));
   return !!cur[series];
 }
 
@@ -128,7 +138,23 @@ export function attachCanvasChart<T>(
   data: T,
 ): (canvas: HTMLCanvasElement) => void {
   return (canvas: HTMLCanvasElement) => {
-    draw(data, canvas);
+    const redraw = () => draw(data, canvas);
+    redraw();
+    // A canvas keeps its old pixels, so repaint when the box, the theme or
+    // the web font changes.
+    const size = new ResizeObserver(redraw);
+    size.observe(canvas);
+    const theme = new MutationObserver(redraw);
+    theme.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    document.addEventListener(SERIES_EVENT, redraw);
+    let alive = true;
+    if (document.fonts.status !== 'loaded') void document.fonts.ready.then(() => alive && redraw());
+    return () => {
+      alive = false;
+      size.disconnect();
+      theme.disconnect();
+      document.removeEventListener(SERIES_EVENT, redraw);
+    };
   };
 }
 
@@ -159,6 +185,48 @@ export function setCanvasSize(canvas: HTMLCanvasElement): {
 
 function chartCss(name: string, fallback: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+}
+
+function chartFont(px: number): string {
+  return `${px}px 'Inter Variable', Inter, -apple-system, sans-serif`;
+}
+
+function isDark(): boolean {
+  return document.documentElement.classList.contains('dark');
+}
+
+/** Series colour for the current theme; the light set is darker so thin lines stay visible on white. */
+export function seriesColor(name: keyof typeof SERIES_COLORS): string {
+  return isDark() ? SERIES_COLORS[name] : SERIES_COLORS_LIGHT[name];
+}
+
+/** Smallest 1/2/2.5/4/5/6/8 × 10ⁿ ceiling that also divides into four round gridlines. */
+function niceCeil(v: number): number {
+  if (!(v > 0)) return 100;
+  const mag = 10 ** Math.floor(Math.log10(v));
+  for (const m of [1, 1.2, 1.6, 2, 2.4, 3, 4, 5, 6, 8, 10]) {
+    if (v <= m * mag * 1.0001) return m * mag;
+  }
+  return 10 * mag;
+}
+
+/** "800", "1.5k" — keeps axis labels short once the scale passes 10,000. */
+function axisNum(v: number): string {
+  if (v >= 10000) return `${Number((v / 1000).toFixed(1))}k`;
+  return v >= 1000 ? Math.round(v).toLocaleString('en-US') : `${Number(v.toFixed(1))}`;
+}
+
+/** How many x-axis gaps fit without labels touching. */
+function xTickCount(innerW: number, labelPx: number): number {
+  return Math.max(1, Math.min(6, Math.floor(innerW / labelPx)));
+}
+
+/** Draw an x label centred on `x`, pulled inside the canvas at either end. */
+function xLabel(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, w: number) {
+  const half = ctx.measureText(text).width / 2;
+  ctx.textAlign = 'center';
+  ctx.fillText(text, Math.max(half + 2, Math.min(w - half - 2, x)), y);
+  ctx.textAlign = 'start';
 }
 
 function chartMuted(): string {
@@ -418,9 +486,9 @@ export function drawLiveChart(s: LiveChartInput, canvas: HTMLCanvasElement) {
   const { ctx, w, h } = setCanvasSize(canvas);
   if (!ctx) return;
   ctx.clearRect(0, 0, w, h);
-  const padL = 44;
+  const padL = 46;
   const padR = 44;
-  const padT = 14;
+  const padT = 24;
   const padB = 28;
 
   const hist = (s?.history || [])
@@ -429,7 +497,7 @@ export function drawLiveChart(s: LiveChartInput, canvas: HTMLCanvasElement) {
     .sort((a, b) => (a.ts || 0) - (b.ts || 0));
   if (!hist.length) {
     ctx.fillStyle = chartMuted();
-    ctx.font = '12px Inter';
+    ctx.font = chartFont(12);
     ctx.fillText('Waiting for data…', padL + 8, padT + 16);
     return;
   }
@@ -442,7 +510,7 @@ export function drawLiveChart(s: LiveChartInput, canvas: HTMLCanvasElement) {
   const out = hist.map((p) => clampW(p.output_power_w));
   const inp = hist.map((p) => clampW(p.input_power_w));
   const bat = hist.map((p) => clampPct(p.battery_percent));
-  const maxW = Math.max(50, ...out, ...inp);
+  const maxW = niceCeil(Math.max(50, ...out, ...inp));
 
   const t0 = hist[0].ts || 0;
   const t1 = hist[hist.length - 1].ts || t0;
@@ -469,8 +537,8 @@ export function drawLiveChart(s: LiveChartInput, canvas: HTMLCanvasElement) {
   // Subtle horizontal gridlines (4)
   ctx.strokeStyle = chartGrid();
   ctx.lineWidth = 1;
-  for (let i = 1; i <= 4; i++) {
-    const y = padT + ((h - padT - padB) * i) / 5;
+  for (let i = 0; i < 4; i++) {
+    const y = padT + ((h - padT - padB) * i) / 4;
     ctx.beginPath();
     ctx.moveTo(padL, y);
     ctx.lineTo(w - padR, y);
@@ -480,16 +548,17 @@ export function drawLiveChart(s: LiveChartInput, canvas: HTMLCanvasElement) {
 
   // Left Y-axis labels (Watts)
   ctx.fillStyle = chartMuted();
-  ctx.font = '11px Inter';
+  ctx.font = chartFont(11);
   ctx.textAlign = 'right';
   for (let i = 0; i <= 4; i++) {
     const v = (maxW * (4 - i)) / 4;
     const y = padT + ((h - padT - padB) * i) / 4;
-    ctx.fillText(`${Math.round(v)}`, padL - 6, y + 3);
+    ctx.fillText(axisNum(v), padL - 6, y + 3);
   }
+  ctx.fillText('W', padL - 6, 10);
   // Right Y-axis labels (Battery %)
   ctx.textAlign = 'left';
-  ctx.fillStyle = 'rgba(251,191,36,.65)';
+  ctx.fillStyle = seriesColor('battery');
   for (const v of [0, 50, 100]) {
     ctx.fillText(`${v}%`, w - padR + 4, yPct(v) + 3);
   }
@@ -500,29 +569,27 @@ export function drawLiveChart(s: LiveChartInput, canvas: HTMLCanvasElement) {
     const fmtMs = (ms: number) =>
       new Date(ms * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     ctx.fillStyle = chartMuted();
-    ctx.textAlign = 'center';
-    const ticks = 5;
+    const ticks = xTickCount(w - padL - padR, 76);
     for (let i = 0; i <= ticks; i++) {
       const ts = t0 + span * (i / ticks);
       const x = padL + ((ts - t0) / span) * (w - padL - padR);
-      ctx.fillText(fmtMs(ts), x, h - 8);
+      xLabel(ctx, fmtMs(ts), x, h - 8, w);
     }
-    ctx.textAlign = 'start';
   }
 
   if (_seriesVisible.live.input) {
-    drawAreaFill(ctx, inp, xs, yWatts, baseY, SERIES_COLORS.input, 0.22);
-    drawSmoothLine(ctx, inp, xs, yWatts, SERIES_COLORS.input, 2.5);
+    drawAreaFill(ctx, inp, xs, yWatts, baseY, seriesColor('input'), 0.22);
+    drawSmoothLine(ctx, inp, xs, yWatts, seriesColor('input'), 2.5);
   }
   if (_seriesVisible.live.output) {
-    drawAreaFill(ctx, out, xs, yWatts, baseY, SERIES_COLORS.output, 0.25);
-    drawSmoothLine(ctx, out, xs, yWatts, SERIES_COLORS.output, 2.5);
+    drawAreaFill(ctx, out, xs, yWatts, baseY, seriesColor('output'), 0.25);
+    drawSmoothLine(ctx, out, xs, yWatts, seriesColor('output'), 2.5);
   }
   // Battery on its own right axis, dashed to make the different scale obvious.
   if (_seriesVisible.live.battery) {
     ctx.save();
     ctx.setLineDash([4, 4]);
-    drawSmoothLine(ctx, bat, xs, yPct, SERIES_COLORS.battery, 2);
+    drawSmoothLine(ctx, bat, xs, yPct, seriesColor('battery'), 2);
     ctx.restore();
   }
 
@@ -536,9 +603,9 @@ export function drawLiveChart(s: LiveChartInput, canvas: HTMLCanvasElement) {
       return {
         title: ts,
         rows: [
-          { color: SERIES_COLORS.output, label: 'Output', value: fmt(p.output_power_w), unit: 'W' },
-          { color: SERIES_COLORS.input, label: 'Input', value: fmt(p.input_power_w), unit: 'W' },
-          { color: SERIES_COLORS.battery, label: 'Battery', value: fmt(p.battery_percent), unit: '%' },
+          { color: seriesColor('output'), label: 'Output', value: fmt(p.output_power_w), unit: 'W' },
+          { color: seriesColor('input'), label: 'Input', value: fmt(p.input_power_w), unit: 'W' },
+          { color: seriesColor('battery'), label: 'Battery', value: fmt(p.battery_percent), unit: '%' },
         ],
       };
     },
@@ -628,9 +695,9 @@ export function drawEnergyChart(j: EnergyChartInput, canvas: HTMLCanvasElement) 
   const { ctx, w, h } = setCanvasSize(canvas);
   if (!ctx) return;
   ctx.clearRect(0, 0, w, h);
-  const padL = 42;
-  const padR = 16;
-  const padT = 14;
+  const padL = 46;
+  const padR = 44;
+  const padT = 24;
   const padB = 28;
   drawAxes(ctx, w, h, padL, padR, padT, padB);
 
@@ -641,7 +708,7 @@ export function drawEnergyChart(j: EnergyChartInput, canvas: HTMLCanvasElement) 
   const anyHist = series.some((s) => (s.history || []).length);
   if (!anyHist) {
     ctx.fillStyle = chartMuted();
-    ctx.font = '12px Inter';
+    ctx.font = chartFont(12);
     ctx.fillText('No energy data yet — keep the monitor running.', padL + 8, padT + 16);
     return;
   }
@@ -655,12 +722,13 @@ export function drawEnergyChart(j: EnergyChartInput, canvas: HTMLCanvasElement) 
       if ((p.input_wh || 0) > maxWh) maxWh = p.input_wh || 0;
     }
   }
+  maxWh = niceCeil(maxWh);
   const tsAxis = compare
     ? [...tsSet].sort((a, b) => a - b)
     : (series[0].history || []).map((p) => p.ts);
   if (!tsAxis.length) {
     ctx.fillStyle = chartMuted();
-    ctx.font = '12px Inter';
+    ctx.font = chartFont(12);
     ctx.fillText('No energy data yet — keep the monitor running.', padL + 8, padT + 16);
     return;
   }
@@ -669,7 +737,7 @@ export function drawEnergyChart(j: EnergyChartInput, canvas: HTMLCanvasElement) 
   ctx.strokeStyle = chartGrid();
   ctx.lineWidth = 1;
   ctx.fillStyle = chartMuted();
-  ctx.font = '11px Inter';
+  ctx.font = chartFont(11);
   ctx.textAlign = 'right';
   for (let i = 0; i <= 4; i++) {
     const y = padT + ((h - padT - padB) * i) / 4;
@@ -678,7 +746,14 @@ export function drawEnergyChart(j: EnergyChartInput, canvas: HTMLCanvasElement) 
     ctx.lineTo(w - padR, y);
     ctx.stroke();
     const v = (maxWh * (4 - i)) / 4;
-    ctx.fillText(`${Math.round(v)}`, padL - 6, y + 3);
+    ctx.fillText(axisNum(v), padL - 6, y + 3);
+  }
+  ctx.fillText('Wh', padL - 6, 10);
+  // Right axis: battery %
+  ctx.textAlign = 'left';
+  ctx.fillStyle = compare ? chartMuted() : seriesColor('battery');
+  for (const v of [0, 50, 100]) {
+    ctx.fillText(`${v}%`, w - padR + 4, h - padB - (v / 100) * (h - padT - padB) + 3);
   }
   ctx.textAlign = 'start';
 
@@ -686,12 +761,12 @@ export function drawEnergyChart(j: EnergyChartInput, canvas: HTMLCanvasElement) 
   const last = tsAxis[tsAxis.length - 1];
   const span = Math.max(1, last - first);
   if (tsAxis.length >= 2) {
-    const ticks = 4;
+    const ticks = Math.min(tsAxis.length - 1, xTickCount(w - padL - padR, 76));
+    const slotW = (w - padL - padR) / tsAxis.length;
     ctx.fillStyle = chartMuted();
     for (let i = 0; i <= ticks; i++) {
-      const idx = Math.floor((tsAxis.length - 1) * (i / ticks));
-      const x = padL + (i / ticks) * (w - padL - padR);
-      ctx.fillText(_energyFmtTs(tsAxis[idx], span), x - 18, h - 8);
+      const idx = Math.round((tsAxis.length - 1) * (i / ticks));
+      xLabel(ctx, _energyFmtTs(tsAxis[idx], span), padL + slotW * (idx + 0.5), h - 8, w);
     }
   }
 
@@ -722,18 +797,18 @@ export function drawEnergyChart(j: EnergyChartInput, canvas: HTMLCanvasElement) 
       const xCenter = xs(i);
       if (_seriesVisible.energy.output) {
         const yOut = yBase - (out[i] / maxWh) * (h - padT - padB);
-        ctx.fillStyle = SERIES_COLORS.output;
+        ctx.fillStyle = seriesColor('output');
         ctx.fillRect(xCenter - barW - 1, yOut, barW, yBase - yOut);
       }
       if (_seriesVisible.energy.input) {
         const yIn = yBase - (inp[i] / maxWh) * (h - padT - padB);
-        ctx.fillStyle = SERIES_COLORS.input;
+        ctx.fillStyle = seriesColor('input');
         ctx.fillRect(xCenter + 1, yIn, barW, yBase - yIn);
       }
     }
     if (_seriesVisible.energy.battery && bat.some((v) => v != null)) {
       ctx.setLineDash([]);
-      drawSmoothLine(ctx, bat, xs, yPct, SERIES_COLORS.battery, 2);
+      drawSmoothLine(ctx, bat, xs, yPct, seriesColor('battery'), 2);
     }
   } else if (style === 'bar' && compare) {
     // Grouped bars per timestamp: one pair (out/in) per device when visible.
@@ -749,18 +824,18 @@ export function drawEnergyChart(j: EnergyChartInput, canvas: HTMLCanvasElement) 
         const p = s.byTs.get(ts);
         if (!p) return;
         const cx = groupLeft + (si + 0.5) * (groupW / groupN);
-        const seriesColor = s.color || SERIES_COLORS.output;
+        const deviceColor = s.color || seriesColor('output');
         if (_seriesVisible.energy.output) {
           const out = p.output_wh || 0;
           const yOut = yWh(out);
-          ctx.fillStyle = seriesColor;
+          ctx.fillStyle = deviceColor;
           ctx.fillRect(cx - barW - 0.5, yOut, barW, yBase - yOut);
         }
         if (_seriesVisible.energy.input) {
           const inp = p.input_wh || 0;
           const yIn = yWh(inp);
           ctx.globalAlpha = 0.55;
-          ctx.fillStyle = seriesColor;
+          ctx.fillStyle = deviceColor;
           ctx.fillRect(cx + 0.5, yIn, barW, yBase - yIn);
           ctx.globalAlpha = 1;
         }
@@ -775,13 +850,13 @@ export function drawEnergyChart(j: EnergyChartInput, canvas: HTMLCanvasElement) 
       });
       if (_seriesVisible.energy.battery && bat.some((v) => v != null)) {
         ctx.setLineDash([]);
-        drawSmoothLine(ctx, bat, xs, yPct, s.color || SERIES_COLORS.battery, 1.4);
+        drawSmoothLine(ctx, bat, xs, yPct, s.color || seriesColor('battery'), 1.4);
       }
     }
   } else {
     // Line mode (single or compare)
     for (const s of seriesByTs) {
-      const color = s.color || SERIES_COLORS.output;
+      const color = s.color || seriesColor('output');
       const out = tsAxis.map((ts) => {
         const p = s.byTs.get(ts);
         return p ? p.output_wh || 0 : null;
@@ -799,15 +874,15 @@ export function drawEnergyChart(j: EnergyChartInput, canvas: HTMLCanvasElement) 
       if (!compare) {
         if (_seriesVisible.energy.output) {
           ctx.setLineDash([]);
-          drawSmoothLine(ctx, out, xs, yWh, SERIES_COLORS.output, 2.5);
+          drawSmoothLine(ctx, out, xs, yWh, seriesColor('output'), 2.5);
         }
         if (_seriesVisible.energy.input) {
           ctx.setLineDash([]);
-          drawSmoothLine(ctx, inp, xs, yWh, SERIES_COLORS.input, 2.5);
+          drawSmoothLine(ctx, inp, xs, yWh, seriesColor('input'), 2.5);
         }
         if (_seriesVisible.energy.battery && bat.some((v) => v != null)) {
           ctx.setLineDash([]);
-          drawSmoothLine(ctx, bat, xs, yPct, SERIES_COLORS.battery, 2);
+          drawSmoothLine(ctx, bat, xs, yPct, seriesColor('battery'), 2);
         }
       } else {
         if (_seriesVisible.energy.output) {
@@ -838,20 +913,20 @@ export function drawEnergyChart(j: EnergyChartInput, canvas: HTMLCanvasElement) 
       for (const s of seriesByTs) {
         const p = s.byTs.get(ts);
         if (!p) continue;
-        const color = s.color || SERIES_COLORS.output;
+        const color = s.color || seriesColor('output');
         const label = compare ? s.name || s.sn : null;
         if (label) {
           rows.push({ color, value: String(label) });
         }
         if (_seriesVisible.energy.output) {
-          rows.push({ color: compare ? color : SERIES_COLORS.output, label: 'Consumed', value: fmt(p.output_wh), unit: 'Wh' });
+          rows.push({ color: compare ? color : seriesColor('output'), label: 'Consumed', value: fmt(p.output_wh), unit: 'Wh' });
         }
         if (_seriesVisible.energy.input) {
-          rows.push({ color: compare ? color : SERIES_COLORS.input, label: 'Charged', value: fmt(p.input_wh), unit: 'Wh' });
+          rows.push({ color: compare ? color : seriesColor('input'), label: 'Charged', value: fmt(p.input_wh), unit: 'Wh' });
         }
         const soc = p.system_soc ?? p.avg_battery_percent ?? p.battery_pct;
         if (_seriesVisible.energy.battery && soc != null) {
-          rows.push({ color: compare ? color : SERIES_COLORS.battery, label: 'Battery', value: fmt(soc), unit: '%' });
+          rows.push({ color: compare ? color : seriesColor('battery'), label: 'Battery', value: fmt(soc), unit: '%' });
         }
       }
       return {
@@ -871,16 +946,16 @@ export function drawForecastChart(j: ForecastChartInput, canvas: HTMLCanvasEleme
   const { ctx, w, h } = setCanvasSize(canvas);
   if (!ctx) return;
   ctx.clearRect(0, 0, w, h);
-  const padL = 42;
-  const padR = 50;
-  const padT = 14;
+  const padL = 46;
+  const padR = 46;
+  const padT = 24;
   const padB = 28;
   drawAxes(ctx, w, h, padL, padR, padT, padB);
 
   const fc = j?.forecast || [];
   if (!fc.length) {
     ctx.fillStyle = chartMuted();
-    ctx.font = '12px Inter';
+    ctx.font = chartFont(12);
     ctx.fillText(
       'No forecast yet — keep the monitor running and check back.',
       padL + 8,
@@ -917,13 +992,13 @@ export function drawForecastChart(j: ForecastChartInput, canvas: HTMLCanvasEleme
   if (vis.solar) powerSamples.push(...fc.map((p) => p.solar_w || 0));
   if (vis.load) powerSamples.push(...fc.map((p) => p.load_w || 0));
   const maxPower = Math.max(...powerSamples);
-  const niceMax = Math.max(100, Math.ceil(maxPower / 100) * 100);
+  const niceMax = niceCeil(Math.max(100, maxPower));
 
   // Left-axis: SOC % grid + labels
   ctx.strokeStyle = chartGrid();
   ctx.lineWidth = 1;
   ctx.fillStyle = chartMuted();
-  ctx.font = '11px Inter';
+  ctx.font = chartFont(11);
   ctx.textAlign = 'right';
   for (let i = 0; i <= 4; i++) {
     const y = padT + (innerH * i) / 4;
@@ -932,8 +1007,12 @@ export function drawForecastChart(j: ForecastChartInput, canvas: HTMLCanvasEleme
     ctx.lineTo(w - padR, y);
     ctx.stroke();
     ctx.fillText(`${100 - i * 25}%`, padL - 6, y + 3);
-    ctx.fillText(`${Math.round((niceMax * (4 - i)) / 4)}W`, w - padR + 36, y + 3);
+    ctx.textAlign = 'left';
+    ctx.fillText(axisNum((niceMax * (4 - i)) / 4), w - padR + 6, y + 3);
+    ctx.textAlign = 'right';
   }
+  ctx.textAlign = 'left';
+  ctx.fillText('W', w - padR + 6, 10);
   ctx.textAlign = 'start';
 
   // X-axis labels
@@ -941,18 +1020,18 @@ export function drawForecastChart(j: ForecastChartInput, canvas: HTMLCanvasEleme
     const d = new Date(ts * 1000);
     const span = ts1 - ts0;
     if (span > 24 * 3600)
-      return d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+      return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
     return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   };
   ctx.fillStyle = chartMuted();
-  const ticks = 5;
+  const ticks = Math.min(n - 1, xTickCount(totalW, 76));
   for (let i = 0; i <= ticks; i++) {
-    const idx = Math.floor((n - 1) * (i / ticks));
-    ctx.fillText(fmtTs(fc[idx].ts ?? 0), xAt(idx) - 18, h - 8);
+    const idx = ticks ? Math.round((n - 1) * (i / ticks)) : 0;
+    xLabel(ctx, fmtTs(fc[idx].ts ?? 0), xAt(idx), h - 8, w);
   }
 
   if (vis.solar) {
-    ctx.strokeStyle = SERIES_COLORS.input;
+    ctx.strokeStyle = seriesColor('input');
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     fc.forEach((p, i) => {
@@ -966,7 +1045,7 @@ export function drawForecastChart(j: ForecastChartInput, canvas: HTMLCanvasEleme
 
   if (vis.load) {
     // Load is dashed so it visually reads as "demand" not "production".
-    ctx.strokeStyle = SERIES_COLORS.output;
+    ctx.strokeStyle = seriesColor('output');
     ctx.lineWidth = 1.5;
     ctx.setLineDash([3, 3]);
     ctx.beginPath();
@@ -981,7 +1060,7 @@ export function drawForecastChart(j: ForecastChartInput, canvas: HTMLCanvasEleme
   }
 
   if (vis.soc) {
-    ctx.strokeStyle = SERIES_COLORS.battery;
+    ctx.strokeStyle = seriesColor('battery');
     ctx.lineWidth = 2.5;
     ctx.beginPath();
     fc.forEach((p, i) => {
@@ -1006,9 +1085,9 @@ export function drawForecastChart(j: ForecastChartInput, canvas: HTMLCanvasEleme
           })
         : '';
       const rows: ChartTooltipRow[] = [];
-      if (vis.solar) rows.push({ color: SERIES_COLORS.input, label: 'Solar', value: fmt(p.solar_w), unit: 'W' });
-      if (vis.load) rows.push({ color: SERIES_COLORS.output, label: 'Load', value: fmt(p.load_w), unit: 'W' });
-      if (vis.soc) rows.push({ color: SERIES_COLORS.battery, label: 'SOC', value: fmt(p.predicted_soc), unit: '%' });
+      if (vis.solar) rows.push({ color: seriesColor('input'), label: 'Solar', value: fmt(p.solar_w), unit: 'W' });
+      if (vis.load) rows.push({ color: seriesColor('output'), label: 'Load', value: fmt(p.load_w), unit: 'W' });
+      if (vis.soc) rows.push({ color: seriesColor('battery'), label: 'SOC', value: fmt(p.predicted_soc), unit: '%' });
       return { title: ts, rows };
     },
     () => ({

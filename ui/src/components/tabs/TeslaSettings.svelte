@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { api, apiPost } from '$lib/api';
   import AppleMapsSettings from './AppleMapsSettings.svelte';
+  import TeslaSessionCard from './automation/TeslaSessionCard.svelte';
   import AppUpdatesSettings from './AppUpdatesSettings.svelte';
 
   type Config = {
@@ -60,6 +61,7 @@
     last_poll?: number;
     next_poll?: number;
     last_error?: string;
+    polling_disabled?: boolean;
     refresh_token_expires_at?: number;
     scope?: string;
     charge?: Sample;
@@ -165,6 +167,14 @@
     }
   }
 
+  let chargeLimit = $state(80);
+  function chargeCmd(command: 'charge_stop' | 'charge_start' | 'set_charge_limit') {
+    const label = { charge_stop: 'Stop charging', charge_start: 'Start charging', set_charge_limit: 'Set charge limit' }[command];
+    return run(label, async () => {
+      await apiPost('/tesla/charge', { command, percent: command === 'set_charge_limit' ? chargeLimit : undefined });
+    });
+  }
+
   function saveConfig(e: SubmitEvent) {
     e.preventDefault();
     return run('Save', async () => {
@@ -219,9 +229,11 @@
 
   const poll = () =>
     run('Check charging', async () => {
-      await apiPost('/tesla/charging/poll', {});
-      await new Promise((r) => setTimeout(r, 4000));
-      return 'Checked.';
+      const r = await apiPost<{ state?: string; charge?: Sample }>('/tesla/charging/poll', { wake: true });
+      if (r.state === 'asleep') return 'The car is asleep and did not wake up.';
+      const c = r.charge;
+      if (!c) return 'Checked.';
+      return `Car ${c.battery_level ?? '—'}% · ${c.charging_state || 'unknown'}${c.charger_power ? ` · ${c.charger_power} kW` : ''}${c.charge_energy_added ? ` · ${c.charge_energy_added} kWh added` : ''}`;
     });
 
   const makeToken = () =>
@@ -241,6 +253,8 @@
   }
 
   onMount(load);
+
+  const redirectUri = $derived(cfg.redirect_uri || `https://${cfg.domain || 'your-domain'}/api/tesla/oauth/callback`);
 </script>
 
 <section class="card device-card">
@@ -273,8 +287,8 @@
       <li>
         Key paired with the car
         {#if status.pairing_url}
-          · open <a href={status.pairing_url} target="_blank" rel="noreferrer">{status.pairing_url}</a> on the phone with the
-          Tesla app
+          · open the <a href={status.pairing_url} target="_blank" rel="noreferrer">pairing link</a> on the phone with the Tesla
+          app
         {/if}
       </li>
     </ol>
@@ -286,7 +300,9 @@
   <div class="card-header"><h2>Tesla setup</h2></div>
   <p class="hint" style="margin:6px 0 12px">
     From your app at developer.tesla.com. Its redirect URI must be
-    <code>{cfg.redirect_uri || `https://${cfg.domain || 'your-domain'}/api/tesla/oauth/callback`}</code>.
+    <code
+      >{#each redirectUri.split(/(?<=\/)/) as part, i (i)}{part}<wbr />{/each}</code
+    >.
   </p>
   <form onsubmit={saveConfig}>
     <div class="settings-fields">
@@ -511,6 +527,8 @@
   {/if}
 </section>
 
+<TeslaSessionCard />
+
 <section class="card device-card">
   <div class="card-header">
     <h2>Charging</h2>
@@ -525,7 +543,19 @@
       {#if status.next_poll}· next {fmtTime(status.next_poll)}{/if}
     </p>
   {/if}
-  <button class="btn btn-ghost" type="button" disabled={busy || !status?.connected} onclick={poll}>Check now</button>
+  <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center">
+    <button class="btn btn-ghost" type="button" disabled={busy || !status?.connected} onclick={poll}>Check now</button>
+    <button class="btn btn-ghost" type="button" disabled={busy || !status?.connected} onclick={() => chargeCmd('charge_stop')}>Stop charging</button>
+    <button class="btn btn-ghost" type="button" disabled={busy || !status?.connected} onclick={() => chargeCmd('charge_start')}>Start charging</button>
+    <label class="hint" style="display:flex; gap:6px; align-items:center">
+      limit
+      <input type="number" min="50" max="100" bind:value={chargeLimit} style="width:70px" aria-label="Charge limit %" />%
+      <button class="btn btn-ghost btn-tiny" type="button" disabled={busy || !status?.connected} onclick={() => chargeCmd('set_charge_limit')}>Set</button>
+    </label>
+  </div>
+  {#if msg}<p class="hint" style="margin-top:8px" role="status">{msg}</p>{/if}
+  {#if status?.last_error}<p class="hint">Last background check failed: {status.last_error}</p>{/if}
+  {#if status?.polling_disabled}<p class="hint">Background polling is off; charge state updates only when you press Check now.</p>{/if}
   {#if sessions.length === 0}
     <p class="hint" style="margin-top:12px">No charging sessions yet.</p>
   {:else}
@@ -566,14 +596,11 @@
     content: '✓  ';
     color: var(--ok, #2a7);
   }
-  .tesla-steps a {
-    word-break: break-all;
-  }
   .tesla-sub {
     margin: 18px 0 6px;
-    font-size: 13px;
-    color: var(--text-dim);
-    font-weight: 500;
+    font-size: 14px;
+    color: var(--text);
+    font-weight: 600;
   }
   .tesla-cmd {
     border-top: 1px solid var(--border, rgba(127, 127, 127, 0.25));

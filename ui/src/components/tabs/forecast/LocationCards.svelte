@@ -124,20 +124,18 @@
 {/if}
 
 {#if showManual || !needsConfig}
-  <section class="card">
+  <section class="card" class:loc-compact={!showManual && !needsConfig}>
     <div class="card-header">
       <h2>Location</h2>
+      {#if loc?.latitude != null}
+        <span class="hint loc-current">{loc.label || `${loc.latitude}, ${loc.longitude}`}</span>
+      {/if}
       {#if !needsConfig}
-        <button class="btn btn-ghost btn-tiny" type="button" onclick={() => (showManual = !showManual)}>
-          {showManual ? 'Hide' : 'Change location'}
+        <button class="btn btn-ghost btn-small" type="button" onclick={() => (showManual = !showManual)}>
+          {showManual ? 'Hide' : 'Change'}
         </button>
       {/if}
     </div>
-    {#if loc?.latitude != null}
-      <p class="hint" style="margin:6px 0 12px">
-        Current: {loc.label || `${loc.latitude}, ${loc.longitude}`}
-      </p>
-    {/if}
     {#if showManual || needsConfig}
       <div class="manual-loc-pane">
         <input
@@ -183,3 +181,9 @@
     {/if}
   </section>
 {/if}
+
+<style>
+  .loc-current { margin-right: auto; }
+  .loc-compact { padding-top: 10px; padding-bottom: 10px; }
+  .loc-compact .card-header { margin-bottom: 0; flex-wrap: nowrap; }
+</style>

@@ -31,13 +31,14 @@
   align-items: end;
 }
 .kpi-row.panels { grid-template-columns: repeat(3, 1fr); }
+.kpi-row.auto { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); align-items: start; }
 .kpi-row .kpi-value { font-size: 26px; }
 
 /* Cost savings row inside the TODAY (Live) and Lifetime (Energy) cards.
    Three numbers in a row: solar savings (green), grid cost (red),
    and the net (highlighted). Hidden if the cost plan can't be loaded. */
 .savings-row {
-  display: flex; align-items: baseline; gap: 8px;
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px;
   margin-top: 8px;
   padding-top: 8px;
   border-top: 1px solid var(--border);
@@ -45,8 +46,11 @@
   font-size: 13px;
   font-weight: 600;
 }
+@media (max-width: 720px) {
+  .savings-row { font-size: 12px; gap: 2px 6px; letter-spacing: -0.02em; }
+}
 .savings-row .sav-pos { color: var(--pow-green); }
-.savings-row .sav-neg { color: #ef4444; }
+.savings-row .sav-neg { color: var(--danger); }
 .savings-row .sav-net { color: var(--text); margin-left: auto; }
 .savings-row .sav-sep { color: var(--text-mute); font-weight: 400; }
 
@@ -85,11 +89,11 @@
 .pack-soc small { color: var(--text-mute); font-weight: 400; margin-left: 1px; }
 .pack-flow { text-align: right; font-size: 12px; }
 .pack-flow.flow-in   { color: var(--pow-green); }
-.pack-flow.flow-out  { color: #ef4444; }
+.pack-flow.flow-out  { color: var(--danger); }
 .pack-flow.flow-idle { color: var(--text-mute); }
 .pack-temp { color: var(--text-mute); font-size: 12px; text-align: right; }
 .pack-temp-fault {
-  color: #f59e0b;
+  color: var(--pow-amber);
   font-weight: 600;
   cursor: help;
   border-bottom: 1px dotted currentColor;
@@ -143,7 +147,7 @@
   font-size: 12px;
 }
 .sc-act-on   { background: rgba(74,222,128,.15);  color: var(--pow-green); }
-.sc-act-off  { background: rgba(239,68,68,.15);   color: #ef4444; }
+.sc-act-off  { background: rgba(239,68,68,.15);   color: var(--danger); }
 .sc-act-skip { background: rgba(148,163,184,.15); color: var(--text-mute); }
 .sc-mode    { color: var(--text-mute); font-size: 12px; font-family: var(--font-mono); }
 .sc-reason  { color: var(--text); font-size: 13px; }
@@ -329,7 +333,7 @@
 .alg-badge {
   display: inline-block;
   background: var(--accent-2);
-  color: #0c111c;
+  color: var(--bg);
   padding: 1px 8px;
   border-radius: 10px;
   font-size: 11px;
@@ -374,14 +378,14 @@
   letter-spacing: 0.05em;
 }
 .alg-conf-high { background: rgba(74, 222, 128, .15); color: var(--pow-green); }
-.alg-conf-medium { background: rgba(251, 191, 36, .15); color: #fbbf24; }
+.alg-conf-medium { background: rgba(251, 191, 36, .15); color: var(--pow-amber); }
 .alg-conf-low { background: rgba(148, 163, 184, .15); color: var(--text-mute); }
 .alg-sev-tag {
   padding: 1px 8px;
   border-radius: 4px;
   font-size: 11px;
   background: rgba(245, 158, 11, .15);
-  color: #fbbf24;
+  color: var(--pow-amber);
   text-transform: uppercase;
 }
 .alg-change-line {

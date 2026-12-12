@@ -67,6 +67,7 @@ func main() {
 		go s.RunNativeRealtime(ctx)
 		go s.Poll(ctx, 10*time.Second)
 		go s.PollTesla(ctx)
+		go s.RulesLoop(ctx)
 		return e.Next()
 	})
 	if err := app.Start(); err != nil {

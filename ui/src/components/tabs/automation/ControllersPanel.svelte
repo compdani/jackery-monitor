@@ -1,8 +1,16 @@
 <script lang="ts">
+  import TeslaChargingCard from './TeslaChargingCard.svelte';
+  import TeslaSessionCard from './TeslaSessionCard.svelte';
   import type { Automation } from './state.svelte';
 
   let { a }: { a: Automation } = $props();
+
+  const actionClass = (action?: string | null) =>
+    /(on|charge|divert)$/i.test(action || '') ? 'on' : /off$/i.test(action || '') ? 'off' : '';
 </script>
+
+<TeslaSessionCard />
+<TeslaChargingCard />
 
 <section class="card device-card">
   <div class="card-header">
@@ -105,7 +113,7 @@
         />
       </div>
     </div>
-    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:12px">
+    <div class="btn-row spaced">
       <button class="btn btn-primary" type="submit" disabled={a.busy}>Save</button>
       <button class="btn btn-ghost" type="button" disabled={a.busy} onclick={a.evaluateSmart}>
         Evaluate now
@@ -120,14 +128,13 @@
     {#if a.scMsg} · {a.scMsg}{/if}
   </p>
   {#if a.scHistory.length}
-    <h3 style="margin:14px 0 8px; font-size:14px">Recent decisions</h3>
-    <ul class="device-params-list" style="list-style:none; padding:0; margin:0">
+    <h3 class="sub-head">Recent decisions</h3>
+    <ul class="event-list">
       {#each a.scHistory as row, i (`sc-${row.decided_at ?? i}`)}
-        <li style="padding:6px 0; border-bottom:1px solid var(--border-soft)">
-          <strong>{row.action || '—'}</strong>
-          <span class="hint">
-            · {a.fmtFired(row.decided_at)} · {row.reason || ''}
-          </span>
+        <li>
+          <span class="ev-when">{a.fmtFired(row.decided_at)}</span>
+          <span class="ev-tag {actionClass(row.action)}">{row.action || '—'}</span>
+          <span class="ev-text">{row.reason || ''}</span>
         </li>
       {/each}
     </ul>
@@ -165,7 +172,7 @@
         </select>
       </div>
     </div>
-    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:12px">
+    <div class="btn-row spaced">
       <button class="btn btn-primary" type="submit" disabled={a.busy}>Save</button>
       <button class="btn btn-ghost" type="button" disabled={a.busy} onclick={a.evaluateSolar}>
         Evaluate now
@@ -180,14 +187,13 @@
     {#if a.solMsg} · {a.solMsg}{/if}
   </p>
   {#if a.solHistory.length}
-    <h3 style="margin:14px 0 8px; font-size:14px">Recent decisions</h3>
-    <ul class="device-params-list" style="list-style:none; padding:0; margin:0">
+    <h3 class="sub-head">Recent decisions</h3>
+    <ul class="event-list">
       {#each a.solHistory as row, i (`sol-${row.decided_at ?? i}`)}
-        <li style="padding:6px 0; border-bottom:1px solid var(--border-soft)">
-          <strong>{row.action || '—'}</strong>
-          <span class="hint">
-            · {a.fmtFired(row.decided_at)} · {row.reason || ''}
-          </span>
+        <li>
+          <span class="ev-when">{a.fmtFired(row.decided_at)}</span>
+          <span class="ev-tag {actionClass(row.action)}">{row.action || '—'}</span>
+          <span class="ev-text">{row.reason || ''}</span>
         </li>
       {/each}
     </ul>

@@ -1,0 +1,177 @@
+/* ============== Shared controls and spacing ==============
+   Baseline for the raw elements used inside the dashboard tabs. Anything
+   with [data-slot] is a shadcn component and is left alone. */
+
+/* Every raw text input and select gets a visible box. :where() keeps the
+   baseline at one class of weight so per-area rules still win. */
+:where(.tab-panel) :where(
+  select,
+  textarea,
+  input:not([type='checkbox'], [type='radio'], [type='range'], [type='file'])
+):where(:not([data-slot])) {
+  background-color: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 14px;
+  padding: 7px 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+.dark .tab-panel :is(input, select, textarea) { color-scheme: dark; }
+.tab-panel :is(input, select, textarea):not([data-slot])::placeholder { color: var(--text-mute); opacity: 1; }
+.tab-panel :is(input, select, textarea):not([type='checkbox'], [type='radio'], [data-slot]):focus-visible,
+.device-picker:focus-within {
+  border-color: var(--pow-green);
+  outline: 1px solid var(--pow-green);
+}
+
+/* One chevron for every select, with room on its right. */
+.tab-panel select:not([data-slot]),
+.device-picker select,
+.asst-select {
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%237c8794' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 4.5 3 3 3-3'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  padding-right: 30px;
+  text-overflow: ellipsis;
+}
+
+/* Keyboard focus for buttons, tabs and card headers. */
+:is(.btn, .switch, .tab, .range-btn, .ebucket-btn, .drange-btn, .lmode-btn, .temp-pill, .legend-item,
+  .settings-subtab, .automation-subtab, .fleet-card, .collapsible-header, .load-cal-day, .load-wd-chip,
+  .energy-compare-chip):focus-visible {
+  outline: 2px solid var(--pow-green);
+  outline-offset: 2px;
+}
+
+.tab-panel :is(input[type='checkbox'], input[type='radio']) {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  accent-color: var(--pow-green);
+}
+.tab-panel input[type='file'] { font-size: 13px; color: var(--text-dim); max-width: 100%; }
+.tab-panel input[type='file']::file-selector-button {
+  margin-right: 10px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+/* Wide text fields inside a settings row. */
+.settings-control > :is(select, input[type='text'], input[type='url'], input[type='password'], input:not([type])) {
+  width: 260px;
+}
+@media (max-width: 720px) {
+  .settings-control { min-width: 0; }
+  .settings-control > * { min-width: 0 !important; max-width: 100% !important; }
+  .settings-control > :is(select, input[type='text'], input[type='url'], input[type='password'], input:not([type])) {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+  .settings-control { flex-wrap: wrap; }
+  /* 16px stops iOS from zooming the page when a field gets focus. */
+  .tab-panel :is(input, select, textarea):not([type='checkbox'], [type='radio'], [data-slot]) { font-size: 16px; }
+}
+
+/* Secondary text. */
+.hint { font-size: 13px; line-height: 1.5; color: var(--text-dim); }
+.card-header .hint { color: var(--text-dim); }
+:where(.card) p.hint { margin: 0 0 12px; }
+:where(.card) p.hint:last-child { margin-bottom: 0; }
+.card > :is(form, .btn, .table-scroll, .kasa-list, .auto-rules, .settings-fields) + p.hint { margin-top: 12px; }
+/* Text that follows a row of buttons or fields. */
+.card > div:not(.card-header) + p.hint { margin-top: 10px; }
+.card > p.hint { max-width: 100ch; }
+.hint code, .hint pre { font-size: .95em; overflow-wrap: break-word; }
+.tab-panel ol.hint {
+  list-style: decimal;
+  margin: 0 0 14px;
+  padding-left: 20px;
+  display: grid;
+  gap: 4px;
+  max-width: 90ch;
+}
+
+/* Stacked settings rows and what follows them. */
+.settings-row + .settings-row { margin-top: 10px; }
+.settings-fields > .settings-row { margin-top: 0; }
+:is(.settings-row, .settings-fields) + .btn { margin-top: 12px; }
+.settings-row { border-color: var(--border-soft); }
+
+.settings-row + .auto-form-grid { margin-top: 12px; }
+.check-row { display: flex; flex-wrap: wrap; gap: 8px 16px; padding: 4px 0; }
+.check-row label { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; }
+.btn-tiny, .btn-small { white-space: nowrap; }
+.card-header > h2 { flex-shrink: 0; max-width: 100%; }
+.btn-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.btn-row.spaced { margin-top: 14px; }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+.sub-head { margin: 20px 0 10px; font-size: 14px; font-weight: 600; color: var(--text); }
+.empty-note {
+  margin: 0;
+  padding: 18px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-dim);
+  font-size: 13px;
+  text-align: center;
+}
+
+/* Compact dated list: smart-charge decisions, rule firings. */
+.event-list { list-style: none; margin: 0; padding: 0; }
+.event-list li {
+  display: grid;
+  grid-template-columns: 112px auto minmax(0, 1fr);
+  gap: 4px 12px;
+  align-items: baseline;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border-soft);
+  font-size: 13px;
+}
+.event-list li:last-child { border-bottom: none; }
+.event-list .ev-when { color: var(--text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.event-list .ev-text { color: var(--text-dim); overflow-wrap: anywhere; }
+.ev-tag {
+  justify-self: start;
+  padding: 1px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: .03em;
+  background: color-mix(in srgb, var(--text-mute) 16%, transparent);
+  color: var(--text-dim);
+}
+.ev-tag.on { background: color-mix(in srgb, var(--pow-green) 15%, transparent); color: var(--pow-green); }
+.ev-tag.off { background: color-mix(in srgb, var(--accent-2) 15%, transparent); color: var(--accent-2); }
+.ev-tag.err { background: var(--danger-soft); color: var(--danger); }
+@media (max-width: 720px) {
+  .event-list li { grid-template-columns: auto 1fr; }
+  .event-list .ev-tag { justify-self: end; }
+  .event-list .ev-text { grid-column: 1 / -1; }
+}
+
+/* Scroll boxes fade at the edges that still have more content (see
+   lib/actions/scrollFade.ts). */
+[data-more] {
+  --fade-l: 0px; --fade-r: 0px; --fade-b: 0px;
+  mask-image:
+    linear-gradient(90deg, transparent, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent),
+    linear-gradient(0deg, transparent, #000 var(--fade-b));
+  mask-composite: intersect;
+}
+[data-more=''] { mask-image: none; }
+[data-more~='left'] { --fade-l: 56px; }
+[data-more~='right'] { --fade-r: 56px; }
+[data-more~='bottom'] { --fade-b: 56px; }
+/* Tables keep their first column pinned, so only the far side fades. */
+.table-scroll[data-more~='left'] { --fade-l: 0px; }

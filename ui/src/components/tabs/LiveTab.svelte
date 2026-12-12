@@ -9,6 +9,8 @@
   import PollingCard from './live/PollingCard.svelte';
   import PowerCard from './live/PowerCard.svelte';
   import SiseliPanelsCard from './live/SiseliPanelsCard.svelte';
+  import TeslaSessionCard from './automation/TeslaSessionCard.svelte';
+  import ChartLegend from '../shared/ChartLegend.svelte';
   import { viewingSiseli } from '$lib/siseli';
 
   // Each card owns its state, timers and device-change resets; see ./live/.
@@ -45,12 +47,22 @@
 
   <PinnedSiseliControls />
 
+  <TeslaSessionCard compact />
+
   <BatteryPacksCard />
 
   <LinkedEcoflowCard />
 
   <section class="card">
     <div class="card-header"><h2>Power last 6 hours</h2></div>
+    <ChartLegend
+      chart="live"
+      items={[
+        { key: 'output', label: 'Output', swatch: 'lg-out' },
+        { key: 'input', label: 'Input', swatch: 'lg-in' },
+        { key: 'battery', label: 'Battery %', swatch: 'lg-bat' },
+      ]}
+    />
     <canvas id="chart-live" class="chart" {@attach attachCanvasChart(renderLiveChart, chartInput)}></canvas>
   </section>
 

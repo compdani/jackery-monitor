@@ -223,6 +223,9 @@
     if (meta.mqtt_error) parts.push(`(${meta.mqtt_error})`);
     return parts.join(' · ') || '—';
   }
+  const modelName = $derived(
+    live.devices.find((d) => d.device_id === deviceId || d.device_sn === device?.device_sn)?.model_name,
+  );
 </script>
 
 <section class="tab-panel">
@@ -235,7 +238,9 @@
       <dt>Portal / cloud name</dt>
       <dd>{device?.portal_name || device?.name || '—'}</dd>
       <dt>Model</dt>
-      <dd>{device?.model_code != null ? `model ${device.model_code}` : '—'}</dd>
+      <dd>
+        {modelName || '—'}{#if device?.model_code != null}<small>code {device.model_code}</small>{/if}
+      </dd>
       <dt>Serial</dt>
       <dd>{device?.device_sn || '—'}</dd>
       <dt>Cloud</dt>
@@ -290,22 +295,23 @@
     <p class="hint" style="margin:6px 0 12px">
       Override total Wh for extension batteries. Used by forecast SOC math.
     </p>
-    <form style="display:flex; gap:8px; align-items:center; flex-wrap:wrap" onsubmit={saveCapacity}>
-      <label class="hint" for="capacity-input">Total capacity</label>
-      <input
-        id="capacity-input"
-        class="device-select"
-        type="number"
-        min="500"
-        max="200000"
-        step="1"
-        placeholder="e.g. 10080"
-        style="width:140px"
-        bind:value={capacityWh}
-      />
-      <small class="hint">Wh</small>
-      <span class="hint">(device default: {capacityDefault ?? '—'})</span>
-      <button class="btn btn-primary" type="submit" disabled={busy}>Save</button>
+    <form onsubmit={saveCapacity}>
+      <label class="hint" for="capacity-input" style="display:block; margin-bottom:6px">Total capacity (Wh)</label>
+      <div class="btn-row">
+        <input
+          id="capacity-input"
+          class="device-select"
+          type="number"
+          min="500"
+          max="200000"
+          step="1"
+          placeholder="e.g. 10080"
+          style="width:140px"
+          bind:value={capacityWh}
+        />
+        <button class="btn btn-primary" type="submit" disabled={busy}>Save</button>
+      </div>
+      <p class="hint" style="margin:8px 0 12px">Device default: {capacityDefault ?? '—'}</p>
       <button class="btn btn-ghost" type="button" disabled={busy} onclick={clearCapacity}>
         Clear override
       </button>

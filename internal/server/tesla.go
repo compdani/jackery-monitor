@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/compdani/jackery-monitor/internal/num"
 	"github.com/compdani/jackery-monitor/internal/store"
 	"github.com/compdani/jackery-monitor/internal/tesla"
 	"github.com/compdani/jackery-monitor/internal/tesla/teslasvc"
@@ -101,6 +102,13 @@ func (s *Server) teslaRoutes(w http.ResponseWriter, r *http.Request, b map[strin
 	}
 	svc := s.teslaSvc()
 	route := r.Method + " " + strings.TrimPrefix(p, "/api/tesla")
+	if s.teslaSessionRoutes(w, r, route, b) {
+		return true
+	}
+	if id, ok := strings.CutPrefix(route, "DELETE /charge_entries/"); ok {
+		s.teslaDeleteChargeEntry(w, id)
+		return true
+	}
 	if id, ok := strings.CutPrefix(route, "DELETE /places/corrections/"); ok {
 		if err := s.Store.DeletePlaceCorrection(id); errors.Is(err, sql.ErrNoRows) {
 			fail(w, 404, "correction not found")
@@ -143,6 +151,35 @@ func (s *Server) teslaRoutes(w http.ResponseWriter, r *http.Request, b map[strin
 			return true
 		}
 		jsonOut(w, 200, map[string]any{"ok": true, "state": "online"})
+	case "POST /charge":
+		cmd := str(b, "command")
+		pct := int(num.FloatFrom(b, "percent"))
+		if err := tesla.ValidChargeCommand(cmd, pct); err != nil {
+			fail(w, 400, err.Error())
+			return true
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+		defer cancel()
+		if err := svc.Charge(ctx, cmd, pct); err != nil {
+			fail(w, 502, err.Error())
+			return true
+		}
+		jsonOut(w, 200, map[string]any{"ok": true, "command": cmd})
+	case "GET /charge_entries":
+		s.teslaChargeEntries(w, r)
+	case "POST /charge_entries":
+		s.teslaSaveChargeEntry(w, b)
+	case "POST /charge_detect":
+		v, ok := b["min_w"].(float64)
+		if !ok || v < 100 || v > 20000 {
+			fail(w, 400, "min_w must be 100-20000")
+			return true
+		}
+		if err := s.Store.Put("settings", teslaDetectKey, "", map[string]any{"min_w": v}); err != nil {
+			storageError(w, err)
+			return true
+		}
+		jsonOut(w, 200, map[string]any{"ok": true, "min_w": v})
 	case "POST /navigate":
 		s.teslaNavigate(w, b)
 	case "POST /navigate/gps":
@@ -188,8 +225,21 @@ func (s *Server) teslaRoutes(w http.ResponseWriter, r *http.Request, b map[strin
 		}
 		jsonOut(w, 200, out)
 	case "POST /charging/poll":
-		svc.Kick()
-		jsonOut(w, 202, map[string]any{"ok": true})
+		// A manual check runs now (even with background polling off) and
+		// wakes the car unless {"wake": false}.
+		wake := b["wake"] != false
+		ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+		defer cancel()
+		sample, err := svc.CheckNow(ctx, wake)
+		if errors.Is(err, tesla.ErrAsleep) {
+			jsonOut(w, 200, map[string]any{"ok": true, "state": "asleep"})
+			return true
+		}
+		if err != nil {
+			fail(w, 502, err.Error())
+			return true
+		}
+		jsonOut(w, 200, map[string]any{"ok": true, "state": "online", "charge": sample})
 	case "POST /app_token":
 		s.teslaAppToken(w, r, b)
 	default:

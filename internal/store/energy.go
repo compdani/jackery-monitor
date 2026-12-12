@@ -125,7 +125,7 @@ func (s *Store) energyMinutesRange(sn string, since, until float64) ([]map[strin
 				if (prev["solar_input_w"] != nil || prev["solar_w"] != nil) && (r["solar_input_w"] != nil || r["solar_w"] != nil) {
 					row["solar_coverage_s"] = numutil.FloatFrom(row, "solar_coverage_s") + end - cursor
 				}
-				for dst, src := range map[string]string{"input_wh": "input_power_w", "output_wh": "output_power_w", "solar_wh": "solar_input_w", "ac_input_wh": "ac_input_w", "solar_charge_diverted_wh": "solar_charge_diverted_w"} {
+				for dst, src := range map[string]string{"input_wh": "input_power_w", "output_wh": "output_power_w", "solar_wh": "solar_input_w", "ac_input_wh": "ac_input_w", "solar_charge_diverted_wh": "solar_charge_diverted_w", "transfer_in_wh": "transfer_in_w"} {
 					av, zv := numutil.FloatFrom(prev, src), numutil.FloatFrom(r, src)
 					if src == "solar_input_w" {
 						if prev[src] == nil {

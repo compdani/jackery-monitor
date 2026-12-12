@@ -2,7 +2,7 @@
 .alert {
   background: var(--danger-soft);
   border: 1px solid rgba(239,68,68,.4);
-  color: #fecaca;
+  color: var(--danger);
   padding: 12px 14px;
   border-radius: var(--radius-sm);
   font-size: 13px;
@@ -82,7 +82,7 @@ footer {
 .login-error {
   background: var(--danger-soft);
   border: 1px solid rgba(239,68,68,.35);
-  color: #fecaca;
+  color: var(--danger);
   padding: 10px 12px;
   border-radius: 8px;
   font-size: 13px;

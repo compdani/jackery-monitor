@@ -33,7 +33,7 @@
       {/if}
     </span>
   </div>
-  <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap">
+  <div class="btn-row">
     <select class="device-select" bind:value={pauseSeconds} disabled={isPaused || pauseBusy}>
       <option value="60">1 min</option>
       <option value="300">5 min</option>

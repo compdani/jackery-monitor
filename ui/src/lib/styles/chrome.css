@@ -80,12 +80,12 @@ a.brand:hover .logo-dot { transform: scale(1.15); transition: transform .15s; }
 .btn-ghost { background: transparent; }
 .btn-primary {
   background: var(--pow-green);
-  color: #032012;
+  color: var(--pow-on-green);
   border-color: var(--pow-green);
   font-weight: 600;
 }
-.btn-primary:hover { background: #6ee69a; border-color: #6ee69a; }
-.dark .btn-primary:hover { background: #6ee69a; border-color: #6ee69a; }
+.btn-primary:hover,
+.dark .btn-primary:hover { background: var(--pow-green-hover); border-color: var(--pow-green-hover); }
 .btn-primary:disabled { opacity: .5; cursor: not-allowed; }
 .btn-warn {
   background: color-mix(in srgb, var(--pow-amber) 18%, var(--card));
@@ -114,10 +114,10 @@ a.brand:hover .logo-dot { transform: scale(1.15); transition: transform .15s; }
   align-items: flex-start;
   padding: 12px 14px;
   margin: 0 0 12px;
-  border: 1px solid #8a5a10;
+  border: 1px solid color-mix(in srgb, var(--pow-amber) 45%, var(--border));
   border-radius: 10px;
-  background: #2a1d08;
-  color: #ffd483;
+  background: color-mix(in srgb, var(--pow-amber) 10%, var(--card));
+  color: var(--pow-amber);
 }
 .conflict-banner-body { flex: 1; min-width: 0; }
 .conflict-banner-actions {
@@ -130,7 +130,7 @@ a.brand:hover .logo-dot { transform: scale(1.15); transition: transform .15s; }
   margin: 6px 0 0;
   padding-left: 18px;
   font-size: 12px;
-  color: #e8c98a;
+  color: var(--text);
 }
 .conflict-list li { margin: 2px 0; }
 
@@ -146,33 +146,40 @@ a.brand:hover .logo-dot { transform: scale(1.15); transition: transform .15s; }
 }
 .dp-label { font-size: 11px; color: var(--text-dim); text-transform: uppercase; letter-spacing: .05em; flex-shrink: 0; }
 .device-select {
-  background: transparent;
+  font-size: 14px;
+  min-width: 0;
+  max-width: 100%;
+}
+select.device-select { cursor: pointer; }
+/* The top bar picker draws the box itself. */
+.device-picker .device-select {
+  background-color: transparent;
   border: none;
   color: var(--text);
   font-family: inherit;
   font-size: 13px;
   font-weight: 500;
-  padding: 5px 8px;
+  padding: 5px 28px 5px 8px;
   outline: none;
-  cursor: pointer;
-  min-width: 0;
-  max-width: 100%;
 }
+.topbar-icon { display: none; }
 .device-select option { background: var(--bg-elev); color: var(--text); }
 
 @media (max-width: 720px) {
   .topbar {
     flex-wrap: wrap;
-    padding: 10px 12px;
+    gap: 6px 2px;
+    padding: 8px 12px;
   }
-  .brand { flex-shrink: 0; }
-  .brand h1 { display: none; }
-  .topbar-right {
-    flex: 1 1 auto;
-    flex-wrap: wrap;
-    justify-content: flex-start;
-  }
+  /* Row 1: brand and icon buttons. Row 2: device picker and connection. */
+  .brand { flex: 1 1 auto; min-width: 0; gap: 8px; }
+  .brand h1 { font-size: 16px; white-space: nowrap; }
+  .topbar-right { display: contents; }
+  .topbar-text { display: none; }
+  .topbar-icon { display: block; }
   .dp-label { display: none; }
-  .device-picker { flex: 1 1 auto; overflow: hidden; }
-  main { padding: 12px; }
+  .device-picker { order: 2; flex: 1 1 60%; padding: 3px; }
+  .device-picker .device-select { width: 100%; font-size: 15px; }
+  .topbar .pill-conn { order: 3; margin-left: 6px; }
+  main { padding: 14px 16px; }
 }

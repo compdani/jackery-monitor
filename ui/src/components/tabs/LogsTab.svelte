@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { scrollFade } from '$lib/actions/scrollFade';
   import { onMount } from 'svelte';
   import { api } from '$lib/api';
 
@@ -271,7 +272,7 @@
     {:else if !filtered.length}
       <div class="logs-empty">{busy ? 'Loading…' : 'No events yet.'}</div>
     {:else}
-      <div class="logs-list">
+      <div class="logs-list" {@attach scrollFade}>
         {#each filtered as e, i (`${e.ts}-${e.category}-${i}`)}
           <div class="logs-row lvl-{e.level || 'info'}">
             <span class="lr-ts">
