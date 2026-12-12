@@ -490,7 +490,12 @@ export function createAutomation() {
 
   function fmtFired(ts?: number | null) {
     if (ts == null) return 'never';
-    return new Date(ts * 1000).toLocaleString();
+    return new Date(ts * 1000).toLocaleString([], {
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
   }
 
   function statusLine(st: Record<string, unknown> | null): string {

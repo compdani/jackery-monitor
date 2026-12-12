@@ -66,7 +66,7 @@
 }
 .device-param-source-user { color: var(--pow-green); }
 .device-param-source-fit { color: var(--accent-2); }
-.device-param-source-unknown { color: #f59e0b; }
+.device-param-source-unknown { color: var(--pow-amber); }
 .device-param-edit {
   display: flex;
   gap: 6px;
@@ -95,7 +95,7 @@
 .device-card dl {
   display: grid;
   grid-template-columns: 180px 1fr;
-  gap: 6px 16px;
+  gap: 0;
   margin: 0;
 }
 .device-card dt {

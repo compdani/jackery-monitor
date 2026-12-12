@@ -65,7 +65,7 @@
 <section class="card" id="power-card">
   <div class="card-header">
     <h2>Power</h2>
-    <span class="hint">Click to toggle</span>
+    <span class="hint">Tap to switch on or off</span>
   </div>
   <div class="switches">
     {#each ports as port (port)}

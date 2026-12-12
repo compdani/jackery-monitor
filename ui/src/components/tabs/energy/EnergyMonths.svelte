@@ -2,6 +2,7 @@
   // Calendar-month totals for the active device: a month picker for the
   // headline card and a table of the last 12 months. Loaded on demand (not
   // on the totals poll).
+  import { scrollFade } from '$lib/actions/scrollFade';
   import { api } from '$lib/api';
   import { fmtKwh } from '$lib/format';
   import { savingsLines, type Savings } from '$lib/formatMoney';
@@ -53,6 +54,11 @@
     }
   });
 
+  /** Months before the monitor was installed have no readings at all. */
+  const filled = $derived(months.filter((m) => m.input_wh || m.output_wh || m.solar_wh || m.ac_input_wh));
+  /** "2026-12" → "Dec 2026", short enough for the phone table. */
+  const shortMonth = (key: string) =>
+    new Date(`${key}-15T12:00:00`).toLocaleDateString(undefined, { month: 'short', year: 'numeric' }).replace(' ', '\u00a0');
   const cur = $derived(months.find((m) => m.month === selected));
   const lines = $derived(savingsLines(cur?.savings, currency));
   const hasTransfer = $derived(months.some((m) => (m.transfer_in_wh || 0) > 1));
@@ -72,7 +78,7 @@
   {:else if loading && !months.length}
     <p class="hint">Loading…</p>
   {:else if cur}
-    <div class="kpi-row">
+    <div class="kpi-row auto">
       <div>
         <div class="kpi-value"><span>{fmtKwh(cur.output_wh)}</span><small>kWh</small></div>
         <div class="kpi-sub">consumed</div>
@@ -104,7 +110,7 @@
         <span class="sav-net">{lines.net}</span>
       </div>
     {/if}
-    <div class="table-scroll" style="margin-top:12px">
+    <div {@attach scrollFade} class="table-scroll" style="margin-top:12px">
       <table class="data-table">
         <thead>
           <tr>
@@ -118,9 +124,9 @@
           </tr>
         </thead>
         <tbody>
-          {#each months as m (m.month)}
+          {#each filled as m (m.month)}
             <tr class:sel={m.month === selected} onclick={() => (selected = m.month)}>
-              <td>{m.label}{m.partial ? ' *' : ''}</td>
+              <td class="month">{shortMonth(m.month)}{#if m.partial}<small>so far</small>{/if}</td>
               <td class="num">{fmtKwh(m.solar_wh)}</td>
               <td class="num">{fmtKwh(m.output_wh)}</td>
               <td class="num">{fmtKwh(m.input_wh)}</td>
@@ -132,13 +138,12 @@
         </tbody>
       </table>
     </div>
-    <p class="hint">* month in progress</p>
   {/if}
 </section>
 
 <style>
   .energy-months .card-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .energy-months .kpi-row { flex-wrap: wrap; }
-  tr.sel td { background: var(--border-soft); }
+  tr.sel td { background: var(--border-soft) !important; }
+  .month small { white-space: nowrap; }
   tbody tr { cursor: pointer; }
 </style>

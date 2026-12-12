@@ -17,7 +17,7 @@
   transition: background .15s, color .15s;
 }
 .range-btn:hover { color: var(--text); }
-.range-btn.on { background: var(--pow-green); color: #032012; }
+.range-btn.on { background: var(--pow-green); color: var(--pow-on-green); }
 
 /* Energy history: extra-device chips for overlay comparison. Hidden
    when the account only has one Jackery. */
@@ -86,3 +86,21 @@
 }
 .data-table td:first-child { font-family: var(--font-sans); font-weight: 500; }
 .data-table tr:last-child td { border-bottom: none; }
+.data-table :is(th, td).num { text-align: right; white-space: nowrap; }
+.data-table td.num { font-variant-numeric: tabular-nums; }
+.data-table td.action { text-align: right; }
+@media (max-width: 720px) {
+  .data-table :is(th, td) { padding: 10px 6px; white-space: nowrap; font-size: 12px; }
+  .data-table thead :is(th, th.num) { white-space: normal; vertical-align: bottom; font-size: 10px; letter-spacing: .02em; }
+  /* Keep the row name in view while the numbers scroll sideways. */
+  .table-scroll .data-table:not(.log-table, .events-table) :is(th, td):first-child {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    min-width: 72px;
+    max-width: 32vw;
+    white-space: normal;
+    background: var(--card);
+    box-shadow: 1px 0 0 var(--border-soft);
+  }
+}

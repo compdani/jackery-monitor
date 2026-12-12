@@ -52,7 +52,7 @@
 <div class="grid forecast-stats-grid" id="forecast-stats">
   <section class="card">
     <div class="card-eyebrow"><span>Battery capacity</span></div>
-    <div class="kpi-value"><span>{fmt(forecast.capacity_wh)}</span><small>Wh</small></div>
+    <div class="kpi-value"><span>{forecast.capacity_wh != null ? Math.round(forecast.capacity_wh).toLocaleString() : '—'}</span><small>Wh</small></div>
   </section>
   <section class="card">
     <div class="card-header" style="margin-bottom:8px">

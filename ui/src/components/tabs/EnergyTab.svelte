@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { scrollFade } from '$lib/actions/scrollFade';
   import { resetRealtimeQueries } from '$lib/realtimeTransport.js';
   import { onMount } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
@@ -6,6 +7,7 @@
   import { live } from '$lib/stores/live.svelte';
   import { fmtKwh } from '$lib/format';
   import { savingsLines, type Savings } from '$lib/formatMoney';
+  import ChartLegend from '../shared/ChartLegend.svelte';
   import EnergyMonths from './energy/EnergyMonths.svelte';
   import ReportsPanel from './energy/ReportsPanel.svelte';
   import {
@@ -163,7 +165,7 @@
       });
     };
     add('Peak solar day', 'solar_kwh');
-    add('Peak consumption day', 'consumed_kwh');
+    add('Peak use day', 'consumed_kwh');
     add('Peak grid day', 'grid_kwh');
     add('Best diversion day', 'diverted_kwh');
     // Peak output watts (if present)
@@ -431,7 +433,7 @@
   {#if view === 'reports'}
     <ReportsPanel />
   {/if}
-  <div hidden={view === 'reports'}>
+  <div class="energy-overview" hidden={view === 'reports'}>
   <div class="grid energy-grid">
     <section class="card">
       <div class="card-eyebrow"><span>Today</span></div>
@@ -613,9 +615,17 @@
     {/if}
     {#if error}
       <p class="hint" role="alert">{error}</p>
-    {:else if busy}
+    {:else if busy && !historyPayload}
       <p class="hint">Loading…</p>
     {/if}
+    <ChartLegend
+      chart="energy"
+      items={[
+        { key: 'output', label: 'Consumed', swatch: 'lg-out' },
+        { key: 'input', label: 'Charged', swatch: 'lg-in' },
+        { key: 'battery', label: 'Battery %', swatch: 'lg-bat' },
+      ]}
+    />
     <canvas
       id="chart-energy"
       class="chart chart-tall"
@@ -630,7 +640,7 @@
         Export CSV
       </button>
     </div>
-    <div class="table-scroll">
+    <div {@attach scrollFade} class="table-scroll">
       <table class="data-table daily-table">
         <thead>
           <tr>
@@ -658,8 +668,8 @@
               {#if hasDivertedCol}
                 <td class="num">{kwhCell(divertedKwh(row))}</td>
               {/if}
-              <td class="num">{row.peak_solar_w != null ? Math.round(row.peak_solar_w) : '—'}</td>
-              <td class="num">{row.peak_output_w != null ? Math.round(row.peak_output_w) : '—'}</td>
+              <td class="num">{row.peak_solar_w != null ? Math.round(row.peak_solar_w).toLocaleString() : '—'}</td>
+              <td class="num">{row.peak_output_w != null ? Math.round(row.peak_output_w).toLocaleString() : '—'}</td>
               <td class="num">
                 {row.min_soc != null || row.max_soc != null
                   ? `${row.min_soc ?? '—'}–${row.max_soc ?? '—'}`

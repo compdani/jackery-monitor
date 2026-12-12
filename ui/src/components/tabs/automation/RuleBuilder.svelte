@@ -170,8 +170,9 @@
     <h2>{editing ? `Edit rule · ${editing.name || editing.id}` : 'Create rule'}</h2>
     {#if !editing}
       <div class="rb-presets">
-        <button class="btn btn-ghost btn-tiny" type="button" onclick={() => preset('stop5')}>Preset: stop Tesla at 5%</button>
-        <button class="btn btn-ghost btn-tiny" type="button" onclick={() => preset('jjnfloor')}>Preset: JJN feed floor</button>
+        <span class="hint">Presets</span>
+        <button class="btn btn-ghost btn-tiny" type="button" onclick={() => preset('stop5')}>Stop Tesla at 5%</button>
+        <button class="btn btn-ghost btn-tiny" type="button" onclick={() => preset('jjnfloor')}>JJN feed floor</button>
       </div>
     {/if}
   </div>
@@ -190,7 +191,7 @@
         </select>
       </div>
       {#each conditions as c, i (i)}
-        <div class="rb-row">
+        <div class="rb-row rb-cond">
           <select value={c.source} onchange={(e) => setSource(c, (e.currentTarget as HTMLSelectElement).value as 'device' | 'tesla')} aria-label="Source">
             <option value="device">device</option>
             <option value="tesla">Tesla</option>
@@ -212,8 +213,10 @@
               <option value={op}>{op}</option>
             {/each}
           </select>
-          <input type="number" step="any" bind:value={c.value} class="rb-num" aria-label="Value" />
-          <span class="hint">{metrics[c.metric]?.unit}</span>
+          <span class="rb-val">
+            <input type="number" step="any" bind:value={c.value} class="rb-num" aria-label="Value" />
+            <span class="hint">{metrics[c.metric]?.unit}</span>
+          </span>
           <button class="btn btn-ghost btn-tiny" type="button" disabled={conditions.length === 1} onclick={() => (conditions = conditions.filter((_, j) => j !== i))} aria-label="Remove condition">✕</button>
         </div>
       {/each}
@@ -313,22 +316,34 @@
 
 <style>
   .rule-builder form { display: flex; flex-direction: column; gap: 16px; }
-  .rb-presets { display: flex; gap: 6px; flex-wrap: wrap; }
+  .rb-presets { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .rb-block { display: flex; flex-direction: column; gap: 8px; }
   .rb-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   .rb-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
   .rb-row select, .rb-row input, .rb-head select {
-    background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm);
-    color: var(--text); padding: 6px 8px; font: inherit; font-size: 14px; min-width: 0; max-width: 100%;
+    background-color: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm);
+    color: var(--text); padding-top: 6px; padding-bottom: 6px; font: inherit; font-size: 14px; min-width: 0; max-width: 100%;
   }
+  .rb-block > .btn { align-self: flex-start; }
   .rb-num { width: 84px; text-align: right; }
-  .rb-op { width: 64px; }
+  .rb-op { width: 72px; }
   .rb-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
   .rb-steps li { padding: 6px 8px; border: 1px solid var(--border-soft); border-radius: var(--radius-sm); }
   .rb-n { font-variant-numeric: tabular-nums; color: var(--text-dim); width: 1.5em; }
+  .rb-val { display: inline-flex; align-items: center; gap: 6px; }
+  /* Phones: source and device, then metric and operator, then the value with
+     its unit and the remove button at the end of the line. */
+  @media (max-width: 720px) {
+    .rb-cond { padding: 10px; border: 1px solid var(--border-soft); border-radius: var(--radius-sm); }
+    .rb-cond > select { flex: 1 1 50%; }
+    .rb-cond > select:first-child { flex: 0 1 104px; }
+    .rb-cond > .rb-op { flex: 0 0 76px; }
+    .rb-cond > .btn { margin-left: auto; }
+  }
   .rb-tools { margin-left: auto; display: flex; gap: 4px; }
   .rb-add { display: flex; gap: 6px; flex-wrap: wrap; }
   .rb-cooldown { max-width: 240px; }
-  .rb-once { display: flex; gap: 8px; align-items: center; font-size: 14px; }
+  .rb-once { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; }
+  .rb-once input { margin-top: 2px; }
   .rb-actions { display: flex; gap: 8px; }
 </style>

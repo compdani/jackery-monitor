@@ -253,6 +253,8 @@
   }
 
   onMount(load);
+
+  const redirectUri = $derived(cfg.redirect_uri || `https://${cfg.domain || 'your-domain'}/api/tesla/oauth/callback`);
 </script>
 
 <section class="card device-card">
@@ -285,8 +287,8 @@
       <li>
         Key paired with the car
         {#if status.pairing_url}
-          · open <a href={status.pairing_url} target="_blank" rel="noreferrer">{status.pairing_url}</a> on the phone with the
-          Tesla app
+          · open the <a href={status.pairing_url} target="_blank" rel="noreferrer">pairing link</a> on the phone with the Tesla
+          app
         {/if}
       </li>
     </ol>
@@ -298,7 +300,9 @@
   <div class="card-header"><h2>Tesla setup</h2></div>
   <p class="hint" style="margin:6px 0 12px">
     From your app at developer.tesla.com. Its redirect URI must be
-    <code>{cfg.redirect_uri || `https://${cfg.domain || 'your-domain'}/api/tesla/oauth/callback`}</code>.
+    <code
+      >{#each redirectUri.split(/(?<=\/)/) as part, i (i)}{part}<wbr />{/each}</code
+    >.
   </p>
   <form onsubmit={saveConfig}>
     <div class="settings-fields">
@@ -592,14 +596,11 @@
     content: '✓  ';
     color: var(--ok, #2a7);
   }
-  .tesla-steps a {
-    word-break: break-all;
-  }
   .tesla-sub {
     margin: 18px 0 6px;
-    font-size: 13px;
-    color: var(--text-dim);
-    font-weight: 500;
+    font-size: 14px;
+    color: var(--text);
+    font-weight: 600;
   }
   .tesla-cmd {
     border-top: 1px solid var(--border, rgba(127, 127, 127, 0.25));

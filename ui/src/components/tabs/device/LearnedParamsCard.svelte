@@ -28,7 +28,7 @@
       );
       params = j.params || [];
       paramDrafts = Object.fromEntries(
-        params.map((p) => [p.key, p.value == null ? '' : String(p.value)]),
+        params.map((p) => [p.key, p.value == null ? '' : String(shown(p.value))]),
       );
       paramsMsg = '';
     } catch (err) {
@@ -59,9 +59,15 @@
     }
   }
 
+  /** Fitted values carry 15 digits; show four decimals so they fit the field. */
+  const shown = (v: number) => Number(Number(v).toFixed(4));
+
   async function saveParam(key: string) {
     if (!activeSn) return;
-    const value = parseFloat(String(paramDrafts[key] ?? ''));
+    let value = parseFloat(String(paramDrafts[key] ?? ''));
+    // An untouched field saves the full-precision value, not the rounded one.
+    const current = params.find((p) => p.key === key)?.value;
+    if (current != null && value === shown(current)) value = Number(current);
     if (!Number.isFinite(value)) {
       paramsMsg = 'Enter a valid number.';
       return;

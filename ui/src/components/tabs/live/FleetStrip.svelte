@@ -15,6 +15,8 @@
     if (net < -25) return { cls: 'discharging', text: 'discharging' };
     return { cls: 'idle', text: 'idle' };
   }
+
+  const watts = (w?: number | null) => `${Math.round(w || 0).toLocaleString()} W`;
 </script>
 
 {#if showFleet}
@@ -45,7 +47,7 @@
           <span class="fleet-bar-fill" style="width:{socN != null ? socN : 0}%"></span>
         </div>
         <div class="fleet-meta">
-          <span class="fleet-watts">☀ {Math.round(d.solar_w || 0)}W · ⌂ {Math.round(d.output_w || 0)}W</span>
+          <span class="fleet-watts">Solar {watts(d.solar_w)} · Load {watts(d.output_w)}</span>
           {#if (d.pack_count ?? 0) > 0}
             <span class="fleet-packs">+{d.pack_count} pack{d.pack_count === 1 ? '' : 's'}</span>
           {/if}

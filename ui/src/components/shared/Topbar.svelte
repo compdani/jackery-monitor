@@ -6,6 +6,8 @@
   import { Button } from '$lib/components/ui/button/index.js';
   import { Badge } from '$lib/components/ui/badge/index.js';
   import SparklesIcon from '@lucide/svelte/icons/sparkles';
+  import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
+  import LogOutIcon from '@lucide/svelte/icons/log-out';
   import ThemeToggle from './ThemeToggle.svelte';
 
   interface Props {
@@ -104,9 +106,13 @@
       <span class="asst-topbar-label">AI</span>
     </Button>
 
-    <Button variant="ghost" size="sm" disabled={reconnectBusy} onclick={onReconnect}>
-      Reconnect
+    <Button variant="ghost" size="sm" disabled={reconnectBusy} aria-label="Reconnect" title="Reconnect to the cloud" onclick={onReconnect}>
+      <RefreshCwIcon class="topbar-icon size-4" />
+      <span class="topbar-text">Reconnect</span>
     </Button>
-    <Button variant="ghost" size="sm" onclick={onLogout}>Sign out</Button>
+    <Button variant="ghost" size="sm" aria-label="Sign out" title="Sign out" onclick={onLogout}>
+      <LogOutIcon class="topbar-icon size-4" />
+      <span class="topbar-text">Sign out</span>
+    </Button>
   </div>
 </header>

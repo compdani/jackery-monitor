@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ChartLegend from '../shared/ChartLegend.svelte';
   import { onMount } from 'svelte';
   import { api } from '$lib/api';
   import { live } from '$lib/stores/live.svelte';
@@ -62,10 +63,6 @@
 <section class="tab-panel">
   <LocationCards bind:busy bind:msg onsaved={loadForecast} />
 
-  <SolarArrayCard bind:busy onchanged={loadForecast} />
-
-  <LoadScheduleCard bind:busy onchanged={loadForecast} />
-
   <section class="card">
     <div class="card-header">
       <h2>Forecast</h2>
@@ -76,8 +73,6 @@
           {forecast.reason || 'calibrating'}
         {:else if forecast?.fit?.r2 != null}
           R² {fmt(forecast.fit.r2, 2)} · {forecast.fit.samples ?? '—'} samples
-        {:else}
-          —
         {/if}
       </span>
     </div>
@@ -85,6 +80,14 @@
       <p class="hint" role="status">{msg}</p>
     {/if}
 
+    <ChartLegend
+      chart="forecast"
+      items={[
+        { key: 'soc', label: 'Battery %', swatch: 'lg-bat' },
+        { key: 'solar', label: 'Solar', swatch: 'lg-in' },
+        { key: 'load', label: 'Load', swatch: 'lg-out' },
+      ]}
+    />
     <canvas
       id="chart-forecast"
       class="chart chart-tall"
@@ -99,14 +102,14 @@
             <span class="fdt-label">{d.label}</span>
             <div class="fdt-soc">
               {#if Number.isFinite(d.startSoc) && Number.isFinite(d.endSoc)}
-                {Math.round(d.startSoc)}<small>%</small>
+                <span>{Math.round(d.startSoc)}<small>%</small></span>
                 <span class="fdt-arrow">→</span>
-                {Math.round(d.endSoc)}<small>%</small>
+                <span>{Math.round(d.endSoc)}<small>%</small></span>
               {:else}
                 —
               {/if}
             </div>
-            <span class="fdt-solar">{d.solarKwh.toFixed(1)} kWh ↑</span>
+            <span class="fdt-solar">{d.solarKwh.toFixed(1)} kWh solar</span>
             {#if d.depleted}
               <span class="fdt-warn">depleted</span>
             {:else if d.showLow}
@@ -125,4 +128,8 @@
   <TodayBudgetCard {forecast} />
 
   <AccuracyCard {busy} />
+
+  <SolarArrayCard bind:busy onchanged={loadForecast} />
+
+  <LoadScheduleCard bind:busy onchanged={loadForecast} />
 </section>

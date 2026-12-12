@@ -418,103 +418,103 @@
   });
 </script>
 
-<section class="tab-panel">
+<section class="tab-panel" id="tab-ble">
   <section class="card">
-    <h2>BLE Inspector</h2>
-    <p>
-      Inspect advertisements and GATT using the server’s Bluetooth adapter. No controller commands
-      or characteristic value writes. Connecting may prevent the vendor app from connecting.
-    </p>
+    <div class="card-header">
+      <h2>BLE Inspector</h2>
+      <span class="hint" role="status">{statusText}</span>
+    </div>
     <p class="hint">
-      This is not a passive radio packet sniffer. Text interpretations are guesses; hex preserves
-      received bytes. Notification subscriptions explicitly let BlueZ configure the subscription
-      descriptor.
+      Read Bluetooth advertisements and GATT services with the server’s adapter. Nothing is written to the
+      device. While connected, the vendor app may not be able to connect. This is not a passive sniffer, and
+      text interpretations are guesses; hex shows the exact bytes.
     </p>
 
     <div class="form-row">
-      <label>Name filter <input bind:value={nameFilter} placeholder="Sileli (optional)" disabled={isActive} /></label>
-      <label>
-        Address filter / target
-        <input bind:value={addressFilter} placeholder="AA:BB:CC:DD:EE:FF" disabled={isActive} />
+      <label class="auto-field">
+        <span class="auto-label">Name filter</span>
+        <input type="text" bind:value={nameFilter} placeholder="Sileli (optional)" disabled={isActive} />
       </label>
-      <label>
-        Scan seconds
+      <label class="auto-field">
+        <span class="auto-label">Address filter / target</span>
+        <input type="text" bind:value={addressFilter} placeholder="AA:BB:CC:DD:EE:FF" disabled={isActive} />
+      </label>
+      <label class="auto-field ble-num">
+        <span class="auto-label">Scan seconds</span>
         <input type="number" min="1" max="120" bind:value={seconds} disabled={isActive} />
       </label>
-      <button class="btn" type="button" disabled={isActive || actionBusy} onclick={() => start('scan')}>
-        Scan devices
-      </button>
-      <button
-        class="btn"
-        type="button"
-        disabled={isActive || actionBusy}
-        onclick={() => start('inspect', true)}
-      >
-        Inspect GATT
-      </button>
+      <div class="btn-row">
+        <button class="btn btn-primary" type="button" disabled={isActive || actionBusy} onclick={() => start('scan')}>
+          Scan devices
+        </button>
+        <button class="btn btn-ghost" type="button" disabled={isActive || actionBusy} onclick={() => start('inspect', true)}>
+          Inspect GATT
+        </button>
+      </div>
     </div>
 
-    <div>
-      {#each devices as d (d.address)}
-        <div>
-          <button
-            type="button"
-            class="btn btn-ghost"
-            onclick={() => selectDevice(d)}
-          >
-            {deviceButtonLabel(d.name, d.address, d.rssi)}
-          </button>
-          <pre style="white-space:pre-wrap">{JSON.stringify(d.raw, null, 2)}</pre>
-        </div>
-      {/each}
-    </div>
+    {#if devices.length}
+      <div id="ble-devices">
+        {#each devices as d (d.address)}
+          <div class="ble-device">
+            <button type="button" class="btn btn-ghost" onclick={() => selectDevice(d)}>
+              {deviceButtonLabel(d.name, d.address, d.rssi)}
+            </button>
+            <pre class="raw-props">{JSON.stringify(d.raw, null, 2)}</pre>
+          </div>
+        {/each}
+      </div>
+    {:else}
+      <p class="empty-note">No devices found yet. Run a scan to list nearby devices.</p>
+    {/if}
+  </section>
 
-    <div class="form-row">
-      <label>
-        <input type="checkbox" bind:checked={readAll} disabled={isActive} />
-        Read readable characteristics (independent of subscriptions)
-      </label>
-    </div>
-
-    <h3>Event subscriptions</h3>
+  <section class="card">
+    <div class="card-header"><h2>Event subscriptions</h2></div>
     <p class="hint">
-      Inspect GATT first, then explicitly select notify/indicate channels. Subscribing configures
-      the BLE subscription descriptor and receives events only on the Pi’s connection. No controller
-      commands are sent.
+      Inspect GATT first, then pick the notify or indicate channels to listen to. Subscribing sets the BLE
+      subscription descriptor on the Pi’s own connection; no controller commands are sent.
     </p>
     <div class="form-row">
-      <button class="btn" type="button" disabled={isActive} onclick={selectAllSubs}>
-        Select all subscribable
-      </button>
-      <button class="btn" type="button" disabled={isActive} onclick={clearSubs}>Clear selections</button>
-      <label>
-        Listening seconds
+      <label class="auto-field ble-num">
+        <span class="auto-label">Listening seconds</span>
         <input type="number" min="1" max="3600" bind:value={duration} disabled={isActive} />
       </label>
+      <div class="btn-row">
+        <button class="btn btn-ghost" type="button" disabled={isActive || !gatt.length} onclick={selectAllSubs}>
+          Select all
+        </button>
+        <button class="btn btn-ghost" type="button" disabled={isActive || !gatt.length} onclick={clearSubs}>Clear</button>
+      </div>
     </div>
-    <p class="hint" aria-live="polite" hidden={isActive}>{selectionSummary}</p>
+    <label class="ble-check">
+      <input type="checkbox" bind:checked={readAll} disabled={isActive} />
+      Also read every readable characteristic
+    </label>
 
-    <div>
-      {#each gatt as svc, si (svc.uuid + '-' + svc.handle)}
-        <h4>Service {svc.uuid} (handle {svc.handle})</h4>
-        {#each svc.chars as ch, ci (ch.handle)}
-          <label style="display:block">
-            {#if ch.subscribable}
-              <input
-                type="checkbox"
-                checked={ch.selected}
-                disabled={isActive}
-                onchange={(e) => toggleChar(si, ci, (e.currentTarget as HTMLInputElement).checked)}
-              />
-              Subscribe to events:
-            {/if}
-            {ch.uuid} · handle {ch.handle} · {ch.properties.join(', ')}
-          </label>
+    {#if gatt.length}
+      <div id="ble-gatt">
+        {#each gatt as svc, si (svc.uuid + '-' + svc.handle)}
+          <h3 class="sub-head">Service {svc.uuid} (handle {svc.handle})</h3>
+          {#each svc.chars as ch, ci (ch.handle)}
+            <label class="ble-check">
+              {#if ch.subscribable}
+                <input
+                  type="checkbox"
+                  aria-label="Subscribe to events from {ch.uuid}"
+                  checked={ch.selected}
+                  disabled={isActive}
+                  onchange={(e) => toggleChar(si, ci, (e.currentTarget as HTMLInputElement).checked)}
+                />
+              {/if}
+              <span>{ch.uuid} <span class="hint">handle {ch.handle} · {ch.properties.join(', ')}</span></span>
+            </label>
+          {/each}
         {/each}
-      {/each}
-    </div>
+      </div>
+    {/if}
 
-    <div class="form-row">
+    <div class="btn-row spaced">
       <button
         class="btn btn-primary"
         type="button"
@@ -523,39 +523,63 @@
       >
         Start selected capture
       </button>
-      <button class="btn" type="button" disabled={!isActive || actionBusy} onclick={stopCapture}>
+      <button class="btn btn-ghost" type="button" disabled={!isActive || actionBusy} onclick={stopCapture}>
         Stop
       </button>
+      <span class="hint" aria-live="polite" hidden={isActive}>{selectionSummary}</span>
     </div>
 
-    <p role="status">{statusText}</p>
-    <p class="hint">{captureSummary}</p>
+    {#if captureSummary}<p class="hint ble-line">{captureSummary}</p>{/if}
     <div aria-live="polite">
       {#each Object.values(channels) as ch (ch.handle)}
-        <p>{channelLine(ch)}</p>
+        <p class="ble-line">{channelLine(ch)}</p>
       {/each}
     </div>
-    <p role="status">{listeningResult}</p>
+    {#if listeningResult}<p class="ble-line" role="status">{listeningResult}</p>{/if}
+  </section>
 
-    <h3>Recent events (latest 200)</h3>
-    <pre style="max-height:400px;overflow:auto;white-space:pre-wrap">{eventsText}</pre>
-
-    <h3>Saved captures</h3>
-    <button class="btn" type="button" onclick={() => refresh()}>Refresh captures</button>
-    <div>
-      {#each captures as c (c.id)}
-        <p>
-          {c.id} · {(c.bytes || 0).toLocaleString()} bytes · {c.status}{c.error ? ': ' + c.error : ''}
-          <button class="btn btn-ghost" type="button" onclick={() => viewCapture(c.id)}>View</button>
-          {#if !c.active}
-            <a href="/api/ble/captures/{c.id}/download?format=json"> JSON </a>
-            <a href="/api/ble/captures/{c.id}/download?format=jsonl"> JSONL </a>
-            <button class="btn btn-ghost" type="button" onclick={() => deleteCapture(c.id)}>
-              Delete
-            </button>
-          {/if}
-        </p>
-      {/each}
+  <section class="card">
+    <div class="card-header">
+      <h2>Recent events</h2>
+      <span class="hint">latest 200</span>
     </div>
+    {#if eventsText}
+      <pre class="raw-props" style="max-height:400px">{eventsText}</pre>
+    {:else}
+      <p class="empty-note">No events received yet.</p>
+    {/if}
+  </section>
+
+  <section class="card">
+    <div class="card-header">
+      <h2>Saved captures</h2>
+      <button class="btn btn-ghost btn-small" type="button" onclick={() => refresh()}>Refresh</button>
+    </div>
+    {#if captures.length}
+      <div id="ble-captures">
+        {#each captures as c (c.id)}
+          <div class="settings-row">
+            <div class="settings-label">
+              <span class="settings-label-text">{c.id}</span>
+              <span class="settings-hint">
+                {(c.bytes || 0).toLocaleString()} bytes · {c.status}{c.error ? ': ' + c.error : ''}
+              </span>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-ghost btn-small" type="button" onclick={() => viewCapture(c.id)}>View</button>
+              {#if !c.active}
+                <a href="/api/ble/captures/{c.id}/download?format=json">JSON</a>
+                <a href="/api/ble/captures/{c.id}/download?format=jsonl">JSONL</a>
+                <button class="btn btn-ghost btn-small" type="button" onclick={() => deleteCapture(c.id)}>
+                  Delete
+                </button>
+              {/if}
+            </div>
+          </div>
+        {/each}
+      </div>
+    {:else}
+      <p class="empty-note">No saved captures.</p>
+    {/if}
   </section>
 </section>

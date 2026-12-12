@@ -1,9 +1,11 @@
 /* ============== Energy: Records + Daily breakdown ============== */
 .energy-records-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
   gap: 16px;
 }
+/* The label takes any spare height, so values in a row line up even if one label wraps. */
+.energy-record { display: flex; flex-direction: column; }
 .energy-record .kpi-value { font-size: 22px; }
 .energy-record .rec-label {
   text-transform: uppercase;
@@ -11,6 +13,7 @@
   font-size: 10px;
   color: var(--text-mute);
   margin-bottom: 4px;
+  flex: 1;
 }
 
 /* Header controls: range picker + search + export on one wrapping row. */
@@ -49,7 +52,7 @@
 .drange-btn:hover,
 .ebucket-btn:hover { color: var(--text); }
 .drange-btn.on,
-.ebucket-btn.on { background: var(--pow-green); color: #032012; }
+.ebucket-btn.on { background: var(--pow-green); color: var(--pow-on-green); }
 
 .lmode-btn {
   background: transparent;
@@ -62,9 +65,10 @@
   cursor: pointer;
 }
 .lmode-btn:hover { color: var(--text); }
-.lmode-btn.on { background: var(--pow-green); color: #032012; }
+.lmode-btn.on { background: var(--pow-green); color: var(--pow-on-green); }
 
-.load-calendar { margin-top: 4px; }
+.load-calendar { margin-top: 16px; }
+.load-cal-draft .range-picker { align-self: flex-start; }
 .load-cal-nav {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   margin-bottom: 10px;
@@ -115,7 +119,7 @@
 .load-wd-chip.on {
   background: var(--pow-green);
   border-color: var(--pow-green);
-  color: #032012;
+  color: var(--pow-on-green);
 }
 
 /* Mobile: the table scrolls inside its wrapper, never the page.
@@ -244,7 +248,7 @@ body.device-switching .tab-panel { opacity: .45; pointer-events: none;
 .lan-toggle.on {
   border-color: var(--pow-green);
   color: var(--pow-green);
-  background: rgba(74,222,128,.06);
+  background: color-mix(in srgb, var(--pow-green) 8%, transparent);
 }
 .lan-streams {
   display: flex;
@@ -313,7 +317,6 @@ body.device-switching .tab-panel { opacity: .45; pointer-events: none;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   color: var(--text);
-  color-scheme: dark;
   padding: 8px 10px;
   font-family: inherit;
   font-size: 14px;
@@ -354,10 +357,22 @@ body.device-switching .tab-panel { opacity: .45; pointer-events: none;
   .siseli-setting-label { grid-column: 1 / -1; }
 }
 
+/* Same segmented look as the Settings and Automation sub-tabs. */
+.energy-view-toggle { align-self: flex-start; gap: 6px; padding: 4px; border-radius: 10px; }
+.energy-view-toggle .range-btn { font-size: 13px; padding: 8px 16px; border-radius: 8px; }
+
+/* Energy overview stacks its cards like .tab-panel does. */
+.energy-overview { display: flex; flex-direction: column; gap: 18px; }
+
 /* BLE inspection controls and raw capture data. */
-#tab-ble .form-row { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 16px 0; }
-#tab-ble .form-row label { display: flex; flex-direction: column; gap: 6px; }
-#tab-ble input:not([type="checkbox"]) { padding: 9px; border: 1px solid var(--border-soft); border-radius: 8px; background: var(--bg-elev-2); color: var(--text); max-width: 100%; }
-#tab-ble pre { overflow-wrap: anywhere; font-size: 12px; }
-#ble-captures p, #ble-gatt label { overflow-wrap: anywhere; }
-#ble-captures .btn { margin: 4px; }
+#tab-ble .form-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin: 14px 0; }
+#tab-ble .form-row .auto-field { flex: 0 1 240px; }
+#tab-ble .form-row .ble-num { flex-basis: 130px; }
+#ble-devices { display: flex; flex-direction: column; gap: 12px; }
+.ble-device .raw-props { margin-top: 8px; }
+.ble-check { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 14px; overflow-wrap: anywhere; }
+.ble-line { margin: 10px 0 0; font-size: 13px; overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  #tab-ble .form-row .auto-field { flex: 1 1 100%; }
+  #tab-ble .form-row .ble-num { flex-basis: 130px; }
+}

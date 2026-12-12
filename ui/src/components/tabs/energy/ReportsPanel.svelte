@@ -1,6 +1,7 @@
 <script lang="ts">
   // Report generator (energy, Tesla charging, automations) and the Tesla
   // charge log the Tesla section is built from.
+  import { scrollFade } from '$lib/actions/scrollFade';
   import { onMount } from 'svelte';
   import { api, apiPost } from '$lib/api';
   import { fmtKwh } from '$lib/format';
@@ -339,14 +340,14 @@
 
     {#if report.tesla}
       <h3>Tesla charging</h3>
-      <div class="kpi-row rp-kpis">
+      <div class="kpi-row auto rp-kpis">
         <div><div class="kpi-value"><span>{k(report.tesla.totals.charged_kwh)}</span><small>kWh</small></div><div class="kpi-sub">charged total</div></div>
         <div><div class="kpi-value"><span>{k(report.tesla.totals.from_solar_kwh)}</span><small>kWh</small></div><div class="kpi-sub">charged from solar</div></div>
         <div><div class="kpi-value alt"><span>{k(report.tesla.totals.from_wall_kwh)}</span><small>kWh</small></div><div class="kpi-sub">charged from the wall</div></div>
         <div><div class="kpi-value alt"><span>{fmtMoney(report.tesla.totals.wall_cost, report.currency)}</span></div><div class="kpi-sub">wall cost</div></div>
       </div>
       {#if report.tesla.entries.length}
-        <div class="table-scroll">
+        <div {@attach scrollFade} class="table-scroll">
           <table class="data-table">
             <thead><tr><th>Period</th><th>Battery</th><th class="num">Charged</th><th class="num">Battery output</th><th class="num">Solar</th><th class="num">Wall</th><th class="num">Cost</th></tr></thead>
             <tbody>
@@ -372,7 +373,7 @@
 
     {#if report.energy}
       <h3>Energy</h3>
-      <div class="table-scroll">
+      <div {@attach scrollFade} class="table-scroll">
         <table class="data-table">
           <thead><tr><th>Device</th><th class="num">Consumed kWh</th><th class="num">Charged kWh</th><th class="num">Solar kWh</th><th class="num">Grid kWh</th><th class="num">From JJN kWh</th><th class="num">Net</th></tr></thead>
           <tbody>
@@ -410,8 +411,12 @@
 <section class="card device-card no-print">
   <div class="card-header"><h2>Tesla charge log</h2></div>
   <p class="hint">
-    Copy the home charging kWh from the Tesla app for a range of days. The app lumps wall and battery charging together, so this works out the split, and you don't need to know which battery the car was on. The app looks at every battery's history for that period and counts minutes where its output was at least the threshold below as Tesla charging (JJN is skipped, since it only feeds the Explorer). From solar = that energy, up to the total; from the wall = the rest. No charging loss is applied. Tesla sessions add entries here automatically.
+    Copy the home charging kWh from the Tesla app for a range of days, and this works out how much came from solar and how much from the wall. Tesla sessions add entries here automatically.
   </p>
+  <details class="rp-how hint">
+    <summary>How the split is worked out</summary>
+    Every battery's history for the period is checked, and minutes where its output was at least the threshold below count as Tesla charging (JJN is skipped, since it only feeds the Explorer). From solar = that energy, up to the total; from the wall = the rest. No charging loss is applied.
+  </details>
   <form onsubmit={addEntry}>
     <div class="rp-grid">
       <label class="auto-field"><span class="auto-label">From (date)</span><input type="date" bind:value={eStart} required /></label>
@@ -429,17 +434,31 @@
   </div>
   {#if eMsg}<p class="hint" role="status">{eMsg}</p>{/if}
   {#if entries.length}
-    <div class="table-scroll" style="margin-top:12px">
-      <table class="data-table">
+    <div {@attach scrollFade} class="table-scroll" style="margin-top:12px">
+      <table class="data-table log-table">
         <thead><tr><th>Period</th><th>Battery</th><th class="num">Charged</th><th class="num">Solar</th><th class="num">Wall</th><th class="num">Cost</th><th></th></tr></thead>
         <tbody>
           {#each entries as e (e.id)}
-            <tr>
-              <td>{fmtRange(e)}{#if e.from_session} <span class="hint">(session)</span>{/if}{#if e.note}<div class="hint">{e.note}</div>{/if}</td>
+            <tr class:has-pending={e.pending}>
+              <td>{fmtRange(e)}{#if e.from_session}<small>session</small>{/if}{#if e.note}<div class="hint">{e.note}</div>{/if}</td>
               <td>{batteryCell(e)}</td>
               {#if e.pending}
-                <td class="num" colspan="4">
-                  <span class="hint">battery gave {k(e.split?.source_output_kwh)} kWh · Tesla kWh?</span>
+                {#each ['Charged', 'Solar', 'Wall', 'Cost'] as label (label)}
+                  <td class="num" data-label={label}>—</td>
+                {/each}
+              {:else}
+                <td class="num" data-label="Charged">{k(e.split?.charged_kwh)}</td>
+                <td class="num" data-label="Solar">{k(e.split?.from_solar_kwh)}</td>
+                <td class="num" data-label="Wall">{k(e.split?.from_wall_kwh)}</td>
+                <td class="num" data-label="Cost">{fmtMoney(e.split?.wall_cost, e.split?.currency || 'USD')}</td>
+              {/if}
+              <td class="action"><button class="btn btn-ghost btn-tiny" type="button" onclick={() => deleteEntry(e.id)}>Delete</button></td>
+            </tr>
+            {#if e.pending}
+              <tr class="pending-row">
+                <td class="pending" colspan="7">
+                  <span class="fill">
+                  <span class="hint">Battery gave {k(e.split?.source_output_kwh)} kWh. Tesla kWh:</span>
                   <input
                     type="number"
                     min="0"
@@ -451,16 +470,11 @@
                     aria-label="Tesla kWh charged"
                   />
                   <button class="btn btn-ghost btn-tiny" type="button" onclick={() => fillEntry(e)}>Save</button>
-                  {#if e.car_reported_kwh}<div class="hint">car reported {e.car_reported_kwh} kWh added</div>{/if}
+                  {#if e.car_reported_kwh}<span class="hint">Car reported {e.car_reported_kwh} kWh added</span>{/if}
+                  </span>
                 </td>
-              {:else}
-                <td class="num">{k(e.split?.charged_kwh)}</td>
-                <td class="num">{k(e.split?.from_solar_kwh)}</td>
-                <td class="num">{k(e.split?.from_wall_kwh)}</td>
-                <td class="num">{fmtMoney(e.split?.wall_cost, e.split?.currency || 'USD')}</td>
-              {/if}
-              <td><button class="btn btn-ghost btn-tiny" type="button" onclick={() => deleteEntry(e.id)}>Delete</button></td>
-            </tr>
+              </tr>
+            {/if}
           {/each}
         </tbody>
       </table>
@@ -470,14 +484,36 @@
 
 <style>
   .rp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
-  .rp-checks { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 12px; }
+  .rp-checks { display: flex; flex-direction: row; flex-wrap: wrap; gap: 4px 14px; margin-top: 12px; }
   .rp-checks label { display: flex; gap: 6px; align-items: center; font-size: 14px; }
   .rp-buttons, .rp-presets { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .rp-how { margin-bottom: 14px; max-width: 100ch; }
+  .rp-how summary { cursor: pointer; }
   .rp-chip { display: inline-flex; border: 1px solid var(--border-soft); border-radius: var(--radius-sm); }
   .rp-kpis { flex-wrap: wrap; margin-bottom: 12px; }
   .report-out h3 { margin: 18px 0 8px; font-size: 15px; }
   .rp-list { margin: 0; padding-left: 18px; }
-  .rp-detect { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+  .rp-checks :global(legend) { margin-bottom: 8px; }
+  .rp-detect { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 14px; }
+  .has-pending td { border-bottom: none; padding-bottom: 4px; }
+  .pending-row td { padding-top: 4px; }
+  .fill { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .pending .hint { font-family: var(--font-sans); }
+  /* Phones: one block per entry instead of a sideways-scrolling table. */
+  @media (max-width: 720px) {
+    .log-table, .log-table tbody { display: block; }
+    .log-table thead { display: none; }
+    .log-table tr { display: grid; grid-template-columns: repeat(4, 1fr) auto; gap: 4px 8px; padding: 12px 0; border-bottom: 1px solid var(--border-soft); }
+    .log-table tr:last-child { border-bottom: none; }
+    .log-table tbody td { position: static; display: block; max-width: none; padding: 0; border: none; box-shadow: none; text-align: left; }
+    .log-table td:nth-child(1), .log-table td:nth-child(2) { grid-column: 1 / -1; }
+    .log-table tr.has-pending { border-bottom: none; padding-bottom: 4px; }
+    .log-table tr.pending-row { padding-top: 4px; }
+    .log-table td.pending { white-space: normal; }
+    .fill .hint { flex: 1 1 100%; }
+    .log-table td.action { align-self: end; }
+    .log-table td[data-label]::before { content: attr(data-label); display: block; font: 500 11px var(--font-sans); color: var(--text-dim); }
+  }
   @media print {
     :global(body *) { visibility: hidden; }
     .report-out, .report-out :global(*) { visibility: visible; }

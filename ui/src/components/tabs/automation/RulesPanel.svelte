@@ -30,24 +30,27 @@
     <span class="hint">{a.rules.length}</span>
   </div>
   {#if !a.rules.length}
-    <p class="hint">No rules yet.</p>
+    <p class="empty-note">No rules yet. Create one below.</p>
   {:else}
-    <ul style="list-style:none; padding:0; margin:0">
+    <ul class="auto-rules">
       {#each a.rules as rule (rule.id)}
-        <li
-          style="display:flex; gap:12px; align-items:flex-start; justify-content:space-between; padding:10px 0; border-bottom:1px solid var(--border-soft)"
-        >
+        <li class="auto-rule" class:disabled={rule.enabled === false}>
           <div>
-            <strong>{rule.name || rule.id}</strong>
-            <div class="hint">
-              {#if rule.once}<span class="once-badge">{rule.enabled === false ? 'one-time · disarmed' : 'one-time · armed'}</span>{/if}
-              {rule.actions?.length ? ruleSummary(rule) : legacySummary(rule)}
-              · last {a.fmtFired(rule.last_fired)}
-              {#if rule.cooldown_s} · cooldown {rule.cooldown_s}s{/if}
-              {#if rule.last_error} · err: {rule.last_error}{/if}
+            <div class="ar-title">
+              {rule.name || rule.id}
+              {#if rule.once}
+                <span class="ev-tag" class:on={rule.enabled !== false}>{rule.enabled === false ? 'one-time · disarmed' : 'one-time · armed'}</span>
+              {:else if rule.enabled === false}
+                <span class="ev-tag">off</span>
+              {/if}
             </div>
+            <div class="ar-cond">{rule.actions?.length ? ruleSummary(rule) : legacySummary(rule)}</div>
+            <div class="ar-meta">
+              Last fired: {a.fmtFired(rule.last_fired)}{rule.cooldown_s ? ` · cooldown ${rule.cooldown_s} s` : ''}
+            </div>
+            {#if rule.last_error}<div class="ar-meta err">Error: {rule.last_error}</div>{/if}
           </div>
-          <div style="display:flex; gap:6px; flex-wrap:wrap">
+          <div class="auto-rule-actions">
             <button class="btn btn-ghost btn-tiny" type="button" disabled={a.busy} onclick={() => (editing = rule)}>
               Edit
             </button>
@@ -98,25 +101,19 @@
     {:else if !a.ruleFirings.length}
       <p class="hint">No firings in the last 30 days.</p>
     {:else}
-      <ul style="list-style:none; padding:0; margin:0">
+      <ul class="event-list">
         {#each a.ruleFirings.slice(0, 40) as f, i (i)}
-          <li style="padding:6px 0; border-bottom:1px solid var(--border-soft)">
+          <li>
+            <span class="ev-when">{a.fmtFired(f.fired_at)}</span>
             {#if f.step}
-              <span class="hint">step {f.step}/{f.steps}</span>
-              <strong>{f.action}</strong>
-              <span class="hint">
-                · {a.fmtFired(f.fired_at)} · {f.executed ? 'done' : `failed: ${f.error || 'error'}`}
-              </span>
+              <span class="ev-tag" class:err={!f.executed} class:on={f.executed}>{f.executed ? 'done' : 'failed'}</span>
+              <span class="ev-text">Step {f.step}/{f.steps}: {f.action}{f.executed ? '' : ` — ${f.error || 'error'}`}</span>
             {:else if f.trigger === 'conditions'}
-              <strong>Fired</strong>
-              <span class="hint">· {a.fmtFired(f.fired_at)} · {f.reason}</span>
+              <span class="ev-tag on">fired</span>
+              <span class="ev-text">{f.reason}</span>
             {:else}
-              <strong>{(f.action || '').toUpperCase()}</strong>
-              <span class="hint">
-                · {a.fmtFired(f.fired_at)}
-                {#if f.soc_at_fire != null} · SOC {Math.round(f.soc_at_fire)}%{/if}
-                {#if f.reason} · {f.reason}{/if}
-              </span>
+              <span class="ev-tag">{f.action || 'fired'}</span>
+              <span class="ev-text">{[f.soc_at_fire != null ? `SOC ${Math.round(f.soc_at_fire)}%` : '', f.reason].filter(Boolean).join(' · ')}</span>
             {/if}
           </li>
         {/each}
@@ -141,7 +138,3 @@
   />
 {/key}
 
-
-<style>
-  .once-badge { font-size: 11px; border: 1px solid var(--border); border-radius: 999px; padding: 1px 6px; margin-right: 4px; }
-</style>

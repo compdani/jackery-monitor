@@ -190,6 +190,7 @@
         </p>
         <form onsubmit={saveSettings}>
           <div class="settings-fields">
+            {#if !settings.length}<p class="hint">{settingsMsg || 'Loading settings…'}</p>{/if}
             {#each settings as s (s.key)}
               <div class="settings-row">
                 <label class="settings-label" for={`set-${s.key}`}>

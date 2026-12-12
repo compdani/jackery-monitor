@@ -27,7 +27,7 @@
           <p class="alg-reasoning">{s.summary || s.reasoning || ''}</p>
           <div class="alg-actions">
             <button
-              class="btn btn-primary btn-tiny"
+              class="btn btn-primary btn-small"
               type="button"
               disabled={a.busy || !s.id}
               onclick={() => a.applySuggestion(s)}
@@ -35,7 +35,7 @@
               Apply
             </button>
             <button
-              class="btn btn-ghost btn-tiny"
+              class="btn btn-ghost btn-small"
               type="button"
               disabled={a.busy || !s.id}
               onclick={() => a.dismissSuggestion(s)}
@@ -47,12 +47,12 @@
       {/each}
     </div>
   {:else}
-    <p class="hint">No pending suggestions.</p>
+    <p class="empty-note">No pending suggestions.</p>
   {/if}
   <button
     class="btn btn-ghost"
     type="button"
-    style="margin-top:10px"
+    style="margin-top:14px"
     disabled={a.busy}
     onclick={a.loadInsights}
   >

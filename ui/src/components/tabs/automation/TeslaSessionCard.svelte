@@ -39,12 +39,6 @@
       ]);
       session = s;
       rules = (r.rules || []).filter((x) => x.actions?.length);
-      if (!source) {
-        source =
-          s.default_source_sn ||
-          (batteries.find((d) => /2000/.test(d.name)) || batteries[0])?.sn ||
-          '';
-      }
       if (!picked.length) picked = rules.filter(stopsTesla).map((x) => x.id);
     } catch (err) {
       msg = err instanceof Error ? err.message : 'Failed to load';
@@ -82,6 +76,13 @@
   }
   const at = (ts?: number) =>
     ts ? new Date(ts * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+
+  // The device list can arrive after the session does, so pick the default
+  // battery whenever both are there and nothing is chosen yet.
+  $effect(() => {
+    if (source || !session) return;
+    source = session.default_source_sn || (batteries.find((d) => /2000/.test(d.name)) || batteries[0])?.sn || '';
+  });
 
   onMount(() => {
     load();
@@ -184,12 +185,12 @@
 
 <style>
   .ts-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 12px; }
-  .ts-check { display: flex; gap: 6px; align-items: center; font-size: 14px; }
+  .ts-check { display: flex; gap: 8px; align-items: center; font-size: 14px; }
   .ts-mini { padding-top: 12px; padding-bottom: 12px; }
   .ts-mini .card-header { margin-bottom: 6px; }
   .ts-mini h2 { font-size: 15px; }
   .ts-row { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
-  .ts-row select { width: auto; min-width: 0; padding-top: 4px; padding-bottom: 4px; }
+  .ts-row select { width: auto; min-width: 0; padding-top: 5px; padding-bottom: 5px; }
   .ts-small { font-size: 12.5px; margin: 6px 0 0; }
   .ts-row .ts-small { margin: 0; }
 </style>

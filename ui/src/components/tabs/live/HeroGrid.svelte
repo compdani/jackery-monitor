@@ -1,5 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { MediaQuery } from 'svelte/reactivity';
+  import HouseIcon from '@lucide/svelte/icons/house';
+  import SunIcon from '@lucide/svelte/icons/sun';
+  import ZapIcon from '@lucide/svelte/icons/zap';
   import { api, apiPost } from '$lib/api';
   import { live } from '$lib/stores/live.svelte';
   import { fmt, fmtKwh, formatTemp } from '$lib/format';
@@ -116,6 +120,37 @@
   );
   const flowEta = $derived(flowEtaLabel(t));
 
+  // Node positions: a wide row on desktop, a compact near 1:1 drawing on phones.
+  const narrow = new MediaQuery('max-width: 720px');
+  const geo = $derived(
+    narrow.current
+      ? {
+          box: '0 0 360 290',
+          solar: { x: 56, y: 62 },
+          grid: { x: 56, y: 206 },
+          battery: { x: 184, y: 134 },
+          load: { x: 308, y: 134 },
+          r: 32,
+          rBattery: 46,
+          icon: 26,
+        }
+      : {
+          box: '0 0 1000 300',
+          solar: { x: 200, y: 72 },
+          grid: { x: 200, y: 226 },
+          battery: { x: 500, y: 149 },
+          load: { x: 800, y: 149 },
+          r: 38,
+          rBattery: 60,
+          icon: 32,
+        },
+  );
+  const flows = $derived([
+    { id: 'solar' as const, label: solarLabel, watts: solarW, icon: SunIcon },
+    { id: 'grid' as const, label: 'GRID', watts: gridW, icon: ZapIcon },
+    { id: 'load' as const, label: 'LOADS', watts: loadW, icon: HouseIcon },
+  ]);
+
   async function fetchEod() {
     const sn = live.activeDeviceSn();
     if (
@@ -221,38 +256,42 @@
       <span class="pill pill-source">{live.status?.source || '—'}</span>
     </div>
 
-    {#if eod.kind === 'calibrating'}
-      <div class="eod-forecast calibrating" title={eod.title}>
-        <span class="eod-label">Calibrating</span>
-        <span class="eod-row">
-          <span class="eod-trend"></span>
-          <span>{eod.haveH}/{eod.needH} h · {eod.haveW}/{eod.needW} cycles</span>
-        </span>
+    <div class="battery-top">
+      <div class="battery-pct">
+        <span>{socDisplay ?? '—'}</span><small>%</small>
       </div>
-    {:else if eod.kind === 'ready'}
-      <div
-        class="eod-forecast"
-        class:eod-pair={eod.showBoth}
-        class:low={eod.low}
-        title={eod.title}
-      >
-        <span class="eod-label">{eod.label}</span>
-        <span class="eod-row">
-          {#if eod.showBoth}
-            <span>{eod.peakVal}</span><small>%</small>
-            <span class="eod-sep">·</span>
-            <span>{eod.sunsetVal}</span><small>%</small>
-          {:else}
-            <span class="eod-trend {eod.trend}"></span>
-            <span>{eod.sunsetVal}</span><small>%</small>
-          {/if}
-        </span>
-      </div>
-    {/if}
 
-    <div class="battery-pct">
-      <span>{socDisplay ?? '—'}</span><small>%</small>
+      {#if eod.kind === 'calibrating'}
+        <div class="eod-forecast calibrating" title={eod.title}>
+          <span class="eod-label">Calibrating</span>
+          <span class="eod-row">
+            <span>{eod.haveH}/{eod.needH} h · {eod.haveW}/{eod.needW} cycles</span>
+          </span>
+        </div>
+      {:else if eod.kind === 'ready' && eod.showBoth}
+        <div class="eod-forecast eod-pair" class:low={eod.low} title={eod.title}>
+          <span class="eod-stat">
+            <span class="eod-label">Peak</span>
+            <span class="eod-row">{eod.peakVal}<small>%</small></span>
+          </span>
+          <span class="eod-stat">
+            <span class="eod-label">Sunset</span>
+            <span class="eod-row">{eod.sunsetVal}<small>%</small></span>
+          </span>
+        </div>
+      {:else if eod.kind === 'ready'}
+        <div class="eod-forecast" class:low={eod.low} title={eod.title}>
+          <span class="eod-label">{eod.label}</span>
+          <span class="eod-row">
+            {#if eod.trend}
+              <span class="eod-trend {eod.trend}">{eod.trend === 'up' ? '↑' : '↓'}</span>
+            {/if}
+            {eod.sunsetVal}<small>%</small>
+          </span>
+        </div>
+      {/if}
     </div>
+
     <div class="battery-bar">
       <div class="battery-bar-fill" style="width:{barPct}%"></div>
     </div>
@@ -305,75 +344,49 @@
     <div class="power-flow-diagram">
       <svg
         class="power-flow-svg"
-        viewBox="0 0 1000 300"
+        class:narrow={narrow.current}
+        viewBox={geo.box}
         preserveAspectRatio="xMidYMid meet"
         role="img"
-        aria-label="Power flow diagram"
+        aria-label="Power flow: solar {solarW} W, grid {gridW} W, loads {loadW} W"
       >
-        <defs>
-          <path id="path-flow-solar" d="M 200 80 L 500 152" />
-          <path id="path-flow-grid" d="M 200 224 L 500 152" />
-          <path id="path-flow-load" d="M 500 152 L 820 152" />
-        </defs>
+        {#each flows as f (f.id)}
+          {@const to = f.id === 'load' ? geo.load : geo.battery}
+          {@const from = f.id === 'load' ? geo.battery : geo[f.id]}
+          {@const active = f.watts >= FLOW_IDLE_W}
+          <path id="path-flow-{f.id}" class="flow-channel {f.id}" class:active d="M {from.x} {from.y} L {to.x} {to.y}" />
+          <g class="flow-dot {f.id}" class:active>
+            <circle r="6" />
+            <animateMotion dur={flowDur(f.watts)} repeatCount="indefinite">
+              <mpath href="#path-flow-{f.id}" />
+            </animateMotion>
+          </g>
+        {/each}
 
-        <line class="flow-channel solar" class:active={solarW >= FLOW_IDLE_W} x1="200" y1="80" x2="500" y2="152" />
-        <line class="flow-channel grid" class:active={gridW >= FLOW_IDLE_W} x1="200" y1="224" x2="500" y2="152" />
-        <line class="flow-channel load" class:active={loadW >= FLOW_IDLE_W} x1="500" y1="152" x2="820" y2="152" />
+        <!-- Nodes are opaque and drawn last, so lines stop at their edges. -->
+        {#each flows as f (f.id)}
+          {@const at = geo[f.id]}
+          {@const Icon = f.icon}
+          <text class="flow-label" x={at.x} y={at.y - geo.r - 10}>{f.label}</text>
+          <circle class="flow-node {f.id}" class:active={f.watts >= FLOW_IDLE_W} cx={at.x} cy={at.y} r={geo.r} />
+          <Icon class="flow-icon" x={at.x - geo.icon / 2} y={at.y - geo.icon / 2} size={geo.icon} strokeWidth={1.75} />
+          <text class="flow-w" x={at.x} y={at.y + geo.r + 22}>{f.watts.toLocaleString()} W</text>
+        {/each}
 
-        <g class="flow-dot solar" class:active={solarW >= FLOW_IDLE_W}>
-          <circle r="6" />
-          <animateMotion dur={flowDur(solarW)} repeatCount="indefinite">
-            <mpath href="#path-flow-solar" />
-          </animateMotion>
-        </g>
-        <g class="flow-dot grid" class:active={gridW >= FLOW_IDLE_W}>
-          <circle r="6" />
-          <animateMotion dur={flowDur(gridW)} repeatCount="indefinite">
-            <mpath href="#path-flow-grid" />
-          </animateMotion>
-        </g>
-        <g class="flow-dot load" class:active={loadW >= FLOW_IDLE_W}>
-          <circle r="6" />
-          <animateMotion dur={flowDur(loadW)} repeatCount="indefinite">
-            <mpath href="#path-flow-load" />
-          </animateMotion>
-        </g>
-
-        <text class="flow-label" x="200" y="32">{solarLabel}</text>
-        <g class="flow-node-group">
-          <circle class="flow-node solar" class:active={solarW >= FLOW_IDLE_W} cx="200" cy="80" r="40" />
-          <text class="flow-icon" x="200" y="80">☀</text>
-        </g>
-        <text class="flow-w" x="200" y="148"><tspan>{solarW}</tspan> W</text>
-
-        <text class="flow-label" x="200" y="176">GRID</text>
-        <g class="flow-node-group">
-          <circle class="flow-node grid" class:active={gridW >= FLOW_IDLE_W} cx="200" cy="224" r="40" />
-          <text class="flow-icon" x="200" y="224">⚡</text>
-        </g>
-        <text class="flow-w" x="200" y="290"><tspan>{gridW}</tspan> W</text>
-
-        <text class="flow-label" x="500" y="80">BATTERY</text>
-        <g class="flow-node-group">
-          <circle
-            class="flow-node battery"
-            class:charging={solarW + gridW - loadW > IDLE_W}
-            class:discharging={solarW + gridW - loadW < -IDLE_W}
-            cx="500" cy="152" r="60"
-          />
-          <text class="flow-soc" x="500" y="144">{socDisplay != null ? `${socDisplay}%` : '—'}</text>
-          <text class="flow-eta {flowEta.cls}" x="500" y="178">
-            <title>{flowEta.title}</title>
-            {flowEta.text}
-          </text>
-        </g>
-
-        <text class="flow-label" x="820" y="100">LOADS</text>
-        <g class="flow-node-group">
-          <circle class="flow-node load" class:active={loadW >= FLOW_IDLE_W} cx="820" cy="152" r="40" />
-          <text class="flow-icon house" x="820" y="152">⌂</text>
-        </g>
-        <text class="flow-w" x="820" y="220"><tspan>{loadW}</tspan> W</text>
+        <text class="flow-label" x={geo.battery.x} y={geo.battery.y - geo.rBattery - 10}>BATTERY</text>
+        <circle
+          class="flow-node battery"
+          class:charging={solarW + gridW - loadW > IDLE_W}
+          class:discharging={solarW + gridW - loadW < -IDLE_W}
+          cx={geo.battery.x}
+          cy={geo.battery.y}
+          r={geo.rBattery}
+        />
+        <text class="flow-soc" x={geo.battery.x} y={geo.battery.y - 8}>{socDisplay != null ? `${socDisplay}%` : '—'}</text>
+        <text class="flow-eta {flowEta.cls}" x={geo.battery.x} y={geo.battery.y + (narrow.current ? 14 : 24)}>
+          <title>{flowEta.title}</title>
+          {flowEta.text}
+        </text>
       </svg>
       {#if loadInputs.length >= 2}
         <div class="flow-load-gear-wrap">
@@ -434,8 +447,8 @@
     {/if}
     {#if savings}
       <div class="savings-row">
-        <span class="sav-solar">{savings.solar}</span>
-        <span class="sav-grid">{savings.grid}</span>
+        <span class="sav-pos">{savings.solar}</span>
+        <span class="sav-neg">{savings.grid}</span>
         <span class="sav-net">{savings.net}</span>
       </div>
     {/if}

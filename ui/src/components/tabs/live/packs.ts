@@ -79,7 +79,7 @@ export function buildPacksView(status: StatusSnapshot | null, tempUnit: TempUnit
 
   let summary = isBms
     ? `${packs.length} BMS pack${packs.length === 1 ? '' : 's'} · avg ${Math.round(avgPack)}%${sysTxt}${errTxt}`
-    : `${packs.length} packs · avg ${Math.round(avgPack)}%${sysTxt} · ${totalIn}W in${upgTxt}`;
+    : `${packs.length} packs · avg ${Math.round(avgPack)}%${sysTxt} · ${Number(totalIn).toLocaleString()} W in${upgTxt}`;
 
   const rows: PackRowView[] = [];
   if (isBms) {
