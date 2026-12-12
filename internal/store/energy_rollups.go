@@ -331,3 +331,20 @@ func (s *Store) EnergyPeriod(sn string, from, to float64) (PeriodTotals, error) 
 	out.From, out.To = from, to
 	return out, err
 }
+
+// HighOutputEnergy is the energy sn delivered over [from, to) during minutes
+// whose output was at least minW: the sustained draw of a large load such as
+// a car charger.
+func (s *Store) HighOutputEnergy(sn string, from, to, minW float64) (wh float64, minutes int, err error) {
+	if err = s.EnsureEnergyRollups(sn); err != nil {
+		return 0, 0, err
+	}
+	var row struct {
+		WH      float64 `db:"wh"`
+		Minutes int     `db:"minutes"`
+	}
+	err = s.App.DB().NewQuery(`SELECT COALESCE(sum(output_wh),0) AS wh, count(*) AS minutes FROM energy_minutes
+ WHERE device_sn={:sn} AND ts>={:from} AND ts<{:to} AND has_output_w AND output_w>={:min}`).
+		Bind(dbx.Params{"sn": sn, "from": from, "to": to, "min": minW}).One(&row)
+	return row.WH, row.Minutes, err
+}

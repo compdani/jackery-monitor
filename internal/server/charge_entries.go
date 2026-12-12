@@ -29,8 +29,11 @@ type chargeEntry struct {
 	StartTS    float64 `json:"start_ts"`
 	EndTS      float64 `json:"end_ts"`
 	ChargedKWh float64 `json:"charged_kwh"`
-	SourceSN   string  `json:"source_sn"`
-	Note       string  `json:"note,omitempty"`
+	// SourceSN is the battery the car charged from, when known (a Tesla
+	// session knows it). Empty means detect it from history: see
+	// detectTeslaOutput.
+	SourceSN string `json:"source_sn"`
+	Note     string `json:"note,omitempty"`
 	// Pending marks an entry recorded by a Tesla session whose kWh have not
 	// been entered yet; it is listed but left out of totals.
 	Pending bool `json:"pending,omitempty"`
@@ -53,9 +56,6 @@ func (e chargeEntry) validate() error {
 		}
 	} else if !(e.ChargedKWh > 0) || math.IsInf(e.ChargedKWh, 0) || e.ChargedKWh > 100000 {
 		return errors.New("charged_kwh must be a positive number")
-	}
-	if strings.TrimSpace(e.SourceSN) == "" {
-		return errors.New("source_sn required")
 	}
 	return nil
 }
@@ -135,14 +135,29 @@ func (s *Server) chargeOverPeriod(entries []chargeEntry, from, to float64) (char
 			continue
 		}
 		share := e.ChargedKWh * (b - a) / (e.EndTS - e.StartTS)
-		period, err := s.Store.EnergyPeriod(e.SourceSN, a, b)
-		if err != nil {
-			return total, rows, err
+		var outputWH float64
+		var detected []map[string]any
+		if e.SourceSN == "" {
+			wh, found, err := s.detectTeslaOutput(a, b)
+			if err != nil {
+				return total, rows, err
+			}
+			outputWH, detected = wh, found
+		} else {
+			period, err := s.Store.EnergyPeriod(e.SourceSN, a, b)
+			if err != nil {
+				return total, rows, err
+			}
+			outputWH = period.OutputWH
 		}
+		period := struct{ OutputWH float64 }{outputWH}
 		if e.Pending {
 			row, _ := toMap(e)
 			row["split"] = chargeSplit{OutputKWh: math.Round(period.OutputWH) / 1000, Currency: cur}
 			row["prorated"] = a > e.StartTS || b < e.EndTS
+			if detected != nil {
+				row["detected"] = detected
+			}
 			rows = append(rows, row)
 			continue
 		}
@@ -156,6 +171,9 @@ func (s *Server) chargeOverPeriod(entries []chargeEntry, from, to float64) (char
 		row, _ := toMap(e)
 		row["split"] = sp
 		row["prorated"] = a > e.StartTS || b < e.EndTS
+		if detected != nil {
+			row["detected"] = detected
+		}
 		rows = append(rows, row)
 	}
 	r3 := func(v float64) float64 { return math.Round(v*1000) / 1000 }
@@ -186,7 +204,7 @@ func (s *Server) teslaChargeEntries(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, rows...)
 	}
-	jsonOut(w, 200, map[string]any{"entries": out, "default_source_sn": s.defaultChargeSource()})
+	jsonOut(w, 200, map[string]any{"entries": out, "detect_min_w": s.teslaDetectMinW()})
 }
 
 // defaultChargeSource is the battery the topology says the car uses.
@@ -204,9 +222,7 @@ func (s *Server) teslaSaveChargeEntry(w http.ResponseWriter, b map[string]any) {
 		fail(w, 400, "invalid entry: "+err.Error())
 		return
 	}
-	if e.SourceSN == "" {
-		e.SourceSN = s.defaultChargeSource()
-	}
+	e.SourceSN = strings.TrimSpace(e.SourceSN)
 	if e.Pending && e.ChargedKWh > 0 {
 		e.Pending = false
 	}
@@ -220,8 +236,11 @@ func (s *Server) teslaSaveChargeEntry(w http.ResponseWriter, b map[string]any) {
 		return
 	}
 	for _, o := range existing {
-		if o.ID != e.ID && o.SourceSN == e.SourceSN && e.StartTS < o.EndTS && o.StartTS < e.EndTS {
-			fail(w, 409, "overlaps another entry for the same battery ("+time.Unix(int64(o.StartTS), 0).In(s.energyLocation()).Format("Jan 2")+" – "+time.Unix(int64(o.EndTS), 0).In(s.energyLocation()).Format("Jan 2")+")")
+		// A detected (no battery) entry looks at every battery, so it can't
+		// share time with any other entry.
+		clash := o.SourceSN == e.SourceSN || o.SourceSN == "" || e.SourceSN == ""
+		if o.ID != e.ID && clash && e.StartTS < o.EndTS && o.StartTS < e.EndTS {
+			fail(w, 409, "overlaps another entry ("+time.Unix(int64(o.StartTS), 0).In(s.energyLocation()).Format("Jan 2")+" – "+time.Unix(int64(o.EndTS), 0).In(s.energyLocation()).Format("Jan 2")+")")
 			return
 		}
 	}
@@ -248,4 +267,49 @@ func (s *Server) teslaDeleteChargeEntry(w http.ResponseWriter, id string) {
 		return
 	}
 	jsonOut(w, 200, map[string]any{"ok": true})
+}
+
+const teslaDetectKey = "tesla_detect"
+
+// teslaDetectMinW is the output, in watts, above which a battery minute is
+// counted as Tesla charging when the battery isn't known (default 1000: the
+// mobile connector draws about 1.4 kW at 12 A / 120 V).
+func (s *Server) teslaDetectMinW() float64 {
+	if raw, err := s.Store.Get("settings", teslaDetectKey); err == nil {
+		if v, ok := raw["min_w"].(float64); ok && v >= 100 && v <= 20000 {
+			return v
+		}
+	}
+	return 1000
+}
+
+// detectTeslaOutput finds Tesla charging in history when the battery is not
+// known: for every battery the car could charge from (each Jackery and
+// EcoFlow device; Siseli inverters only feed the Explorer, so counting them
+// would double count), it sums the energy of minutes whose output was at
+// least teslaDetectMinW. Other large loads in those minutes are counted too.
+func (s *Server) detectTeslaOutput(from, to float64) (float64, []map[string]any, error) {
+	devices, err := s.reportDevices(nil)
+	if err != nil {
+		return 0, nil, err
+	}
+	minW := s.teslaDetectMinW()
+	total := 0.0
+	found := []map[string]any{}
+	for _, d := range devices {
+		sn := str(d, "device_sn")
+		if strings.HasPrefix(sn, "siseli:") {
+			continue
+		}
+		wh, minutes, err := s.Store.HighOutputEnergy(sn, from, to, minW)
+		if err != nil {
+			return 0, nil, err
+		}
+		if wh <= 0 {
+			continue
+		}
+		total += wh
+		found = append(found, map[string]any{"device_sn": sn, "name": d["name"], "kwh": math.Round(wh) / 1000, "minutes": minutes})
+	}
+	return total, found, nil
 }

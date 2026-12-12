@@ -169,6 +169,17 @@ func (s *Server) teslaRoutes(w http.ResponseWriter, r *http.Request, b map[strin
 		s.teslaChargeEntries(w, r)
 	case "POST /charge_entries":
 		s.teslaSaveChargeEntry(w, b)
+	case "POST /charge_detect":
+		v, ok := b["min_w"].(float64)
+		if !ok || v < 100 || v > 20000 {
+			fail(w, 400, "min_w must be 100-20000")
+			return true
+		}
+		if err := s.Store.Put("settings", teslaDetectKey, "", map[string]any{"min_w": v}); err != nil {
+			storageError(w, err)
+			return true
+		}
+		jsonOut(w, 200, map[string]any{"ok": true, "min_w": v})
 	case "POST /navigate":
 		s.teslaNavigate(w, b)
 	case "POST /navigate/gps":

@@ -31,7 +31,8 @@ Pre-1.0 means breaking changes can land in any minor.
 - **JJN → Explorer counted as an internal transfer** (`transfer_in_wh`), not
   as Explorer solar.
 - **Manual Tesla charge log**, reported as charged total, from solar and
-  from the wall, with no loss factor.
+  from the wall, with no loss factor. You enter the Tesla app's raw kWh for
+  a date range; the battery share is detected from history.
 - **Energy tab:** a Monthly card with calendar months, and a Reports view
   with CSV, print and presets.
 

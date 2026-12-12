@@ -127,3 +127,44 @@ func TestObservationStoresTransferNotSolar(t *testing.T) {
 		t.Fatalf("sample %v", r)
 	}
 }
+
+func TestChargeEntryDetectsBatteryFromHistory(t *testing.T) {
+	s, h := testServer(t)
+	token := contractToken(t, h)
+	for sn, name := range map[string]string{"X": "Explorer 2000 Plus", "ecoflow:D": "Delta", "siseli:J": "JJN"} {
+		_ = s.Store.Put("devices", sn, sn, map[string]any{"device": map[string]any{"device_sn": sn, "name": name}})
+	}
+	start := float64(time.Now().Add(-48*time.Hour).Unix() / 3600 * 3600)
+	seedOutputW := func(sn string, w float64) {
+		for i := 0; i < 120; i++ {
+			b := start + float64(i*60)
+			_ = s.Store.Put("samples", store.SampleKey(sn, b), sn, map[string]any{"ts": b, "bucket": b, "output_wh": w / 60, "last_output_w": w, "_energy_kind": "aggregate"})
+		}
+		for i := 0; i < 2000; i++ {
+			if err := s.Store.EnsureEnergyRollups(sn); !errors.Is(err, store.ErrEnergyBuilding) {
+				break
+			}
+		}
+	}
+	seedOutputW("X", 1500)        // the car: 3 kWh
+	seedOutputW("ecoflow:D", 300) // a fridge: below the threshold
+	seedOutputW("siseli:J", 1500) // JJN feeding X: never counted
+	body := fmt.Sprintf(`{"start_ts":%v,"end_ts":%v,"charged_kwh":4}`, start, start+3*3600)
+	v := contractJSON(t, h, "POST", "/api/tesla/charge_entries", body, token, 200)
+	e := v["entry"].(map[string]any)
+	sp := e["split"].(map[string]any)
+	if sp["source_output_kwh"] != 3.0 || sp["from_solar_kwh"] != 3.0 || sp["from_wall_kwh"] != 1.0 {
+		t.Fatalf("split %v", sp)
+	}
+	det := e["detected"].([]any)
+	if len(det) != 1 || det[0].(map[string]any)["device_sn"] != "X" {
+		t.Fatalf("detected %v", det)
+	}
+	// A detected entry can't share time with any other entry.
+	contractJSON(t, h, "POST", "/api/tesla/charge_entries", fmt.Sprintf(`{"start_ts":%v,"end_ts":%v,"charged_kwh":1,"source_sn":"ecoflow:D"}`, start+600, start+1200), token, 409)
+	contractJSON(t, h, "POST", "/api/tesla/charge_detect", `{"min_w":200}`, token, 200)
+	list := contractJSON(t, h, "GET", "/api/tesla/charge_entries", "", token, 200)
+	if list["detect_min_w"] != 200.0 {
+		t.Fatal(list)
+	}
+}

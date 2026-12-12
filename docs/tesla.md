@@ -70,7 +70,8 @@ All require the app session or bearer token, except the public key and the OAuth
 | `POST /api/tesla/charging/poll` | Poll now |
 | `POST /api/tesla/app_token` | `{"days":365}` |
 | `POST /api/tesla/charge` | `{"command":"charge_stop"\|"charge_start"\|"set_charge_limit","percent":80}`. Wakes the car, sends the command over the navigation transport (signed infotainment, or REST), then asks the poller to refresh. A refusal that means the state already holds (stopping a car that isn't charging) counts as success. |
-| `GET`/`POST /api/tesla/charge_entries`, `DELETE /api/tesla/charge_entries/{id}` | Manual charge log: `{"start_ts","end_ts","charged_kwh","source_sn","note"}`. Each entry comes back with its `split` (see below). Entries for the same battery can't overlap (409). |
+| `GET`/`POST /api/tesla/charge_entries`, `DELETE /api/tesla/charge_entries/{id}` | Manual charge log: `{"start_ts","end_ts","charged_kwh","source_sn","note"}`. Leave `source_sn` empty to detect battery output from history (the UI always does). Each entry comes back with its `split` and `detected` breakdown. Overlapping entries are refused (409). |
+| `POST /api/tesla/charge_detect` | `{"min_w":1000}`: the output threshold that counts as Tesla charging when detecting. |
 
 ## Charging cost
 
@@ -85,19 +86,24 @@ All require the app session or bearer token, except the public key and the OAuth
 ## Manual charge log (solar vs. wall)
 
 The automatic sessions above price wall energy from Tesla's counters. The
-manual log is separate: you enter how much the car charged over a period and
-which battery it was plugged into (the Explorer, or the Delta linked to JJN).
-The numbers are used raw, with **no loss or efficiency correction**:
+manual log is separate. The Tesla app reports home charging as one number
+for the location, lumping wall and battery charging together, so you enter
+that raw kWh for a range of whole days (no times). The server works out the
+battery share from history: for every battery except JJN (which only feeds
+the Explorer), it sums the minutes where output was at least the detection
+threshold (`tesla_detect`, default 1000 W). You don't need to know which
+battery the car was on. The numbers are used raw, with **no loss or
+efficiency correction**:
 
 | Line | Formula |
 | --- | --- |
 | Charged total | the kWh you entered |
-| Charged from solar | `min(total, source battery output over the period)` |
+| Charged from solar | `min(total, detected battery output over the period)` |
 | Charged from the wall | `total − from solar`, never below 0 |
 | Wall cost | wall kWh × the average cost-plan rate over the period |
 
-The source battery's output includes anything else it powered during the
-period. Reports prorate entries that cross the report's edges by time.
+Detected output can include other large loads above the threshold, so raise
+the threshold if that happens. Reports prorate entries that cross the report's edges by time.
 
 ## Tesla charging controller (`/api/automation/topology`)
 

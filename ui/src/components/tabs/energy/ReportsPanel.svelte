@@ -28,6 +28,7 @@
     pending?: boolean;
     car_reported_kwh?: number;
     from_session?: boolean;
+    detected?: { device_sn: string; name?: string; kwh: number; minutes: number }[];
   };
   type EnergyRow = {
     device_sn: string;
@@ -50,7 +51,6 @@
   type Preset = { name: string; period: string; devices: string[]; sections: string[] };
 
   const devices = $derived(fleetChoices());
-  const batteries = $derived(devices.filter((d) => d.kind !== 'siseli'));
 
   // ---- report form
   function monthKey(d: Date) {
@@ -162,24 +162,27 @@
 
   // ---- Tesla charge log
   let entries = $state.raw<Entry[]>([]);
-  let defaultSource = $state('');
+  let detectMinW = $state(1000);
   let eStart = $state('');
+  function dayAfter(date: string) {
+    const d = new Date(date + 'T00:00:00');
+    d.setDate(d.getDate() + 1);
+    return d.getTime() / 1000;
+  }
   let eEnd = $state('');
   let eKwh = $state<number | null>(null);
-  let eSource = $state('');
   let eNote = $state('');
   let eMsg = $state('');
 
   async function loadEntries() {
     try {
-      const r = await api<{ entries?: Entry[]; default_source_sn?: string; building?: boolean }>('/tesla/charge_entries');
+      const r = await api<{ entries?: Entry[]; detect_min_w?: number; building?: boolean }>('/tesla/charge_entries');
       if (r.building) {
         eMsg = 'Energy history is still being prepared.';
         return;
       }
       entries = r.entries || [];
-      defaultSource = r.default_source_sn || '';
-      if (!eSource) eSource = defaultSource || (batteries.find((d) => /2000/.test(d.name)) || batteries[0])?.sn || '';
+      if (r.detect_min_w) detectMinW = r.detect_min_w;
     } catch (err) {
       eMsg = err instanceof Error ? err.message : 'Could not load entries';
     }
@@ -188,16 +191,16 @@
   async function addEntry(e: SubmitEvent) {
     e.preventDefault();
     if (!eStart || !eEnd || !eKwh) {
-      eMsg = 'Start, end and kWh are required.';
+      eMsg = 'From, to and kWh are required.';
       return;
     }
     eMsg = 'Saving…';
     try {
       await apiPost('/tesla/charge_entries', {
-        start_ts: new Date(eStart).getTime() / 1000,
-        end_ts: new Date(eEnd).getTime() / 1000,
+        // Whole local days: from the start of the first to the end of the last.
+        start_ts: new Date(eStart + 'T00:00:00').getTime() / 1000,
+        end_ts: dayAfter(eEnd),
         charged_kwh: Number(eKwh),
-        source_sn: eSource,
         note: eNote.trim() || undefined,
       });
       eMsg = 'Saved.';
@@ -226,12 +229,39 @@
     }
   }
 
+  async function saveDetect() {
+    try {
+      await apiPost('/tesla/charge_detect', { min_w: Number(detectMinW) });
+      eMsg = 'Saved. Entries are recalculated.';
+      await loadEntries();
+    } catch (err) {
+      eMsg = err instanceof Error ? err.message : 'Save failed';
+    }
+  }
+
+  function batteryCell(e: Entry) {
+    if (e.source_sn) return deviceName(e.source_sn);
+    if (!e.detected?.length) return 'none found';
+    return e.detected.map((d) => `${d.name || deviceName(d.device_sn)} ${d.kwh.toFixed(2)} kWh`).join(', ');
+  }
+
   async function deleteEntry(id: string) {
     if (!confirm('Delete this charge entry?')) return;
     await api(`/tesla/charge_entries/${encodeURIComponent(id)}`, { method: 'DELETE' });
     await loadEntries();
   }
 
+  /** Whole-day entries read as dates; session entries keep their times. */
+  function fmtRange(e: Entry) {
+    const whole = (ts: number) => { const d = new Date(ts * 1000); return d.getHours() === 0 && d.getMinutes() === 0; };
+    if (whole(e.start_ts) && whole(e.end_ts)) {
+      const opt: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', year: 'numeric' };
+      const a = new Date(e.start_ts * 1000).toLocaleDateString(undefined, opt);
+      const b = new Date((e.end_ts - 1) * 1000).toLocaleDateString(undefined, opt);
+      return a === b ? a : `${a} – ${b}`;
+    }
+    return `${fmtDate(e.start_ts)} – ${fmtDate(e.end_ts)}`;
+  }
   const fmtDate = (ts: number) =>
     new Date(ts * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   const k = (v?: number) => (v == null ? '—' : v.toFixed(2));
@@ -322,8 +352,8 @@
             <tbody>
               {#each report.tesla.entries as e (e.id)}
                 <tr>
-                  <td>{fmtDate(e.start_ts)} – {fmtDate(e.end_ts)}{e.prorated ? ' (part)' : ''}</td>
-                  <td>{deviceName(e.source_sn)}</td>
+                  <td>{fmtRange(e)}{e.prorated ? ' (part)' : ''}</td>
+                  <td>{batteryCell(e)}</td>
                   <td class="num">{e.pending ? 'kWh needed' : k(e.split?.charged_kwh)}</td>
                   <td class="num">{k(e.split?.source_output_kwh)}</td>
                   <td class="num">{k(e.split?.from_solar_kwh)}</td>
@@ -380,23 +410,23 @@
 <section class="card device-card no-print">
   <div class="card-header"><h2>Tesla charge log</h2></div>
   <p class="hint">
-    Tesla sessions (Automation → Controllers, or the Tesla page) add entries here automatically; type in the kWh the car charged when you have it. You can also add a period by hand. From solar = the battery's output over the same period (up to the total); from the wall = the rest. No charging loss is applied.
+    Copy the home charging kWh from the Tesla app for a range of days. The app lumps wall and battery charging together, so this works out the split, and you don't need to know which battery the car was on. The app looks at every battery's history for that period and counts minutes where its output was at least the threshold below as Tesla charging (JJN is skipped, since it only feeds the Explorer). From solar = that energy, up to the total; from the wall = the rest. No charging loss is applied. Tesla sessions add entries here automatically.
   </p>
   <form onsubmit={addEntry}>
     <div class="rp-grid">
-      <label class="auto-field"><span class="auto-label">Start</span><input type="datetime-local" bind:value={eStart} required /></label>
-      <label class="auto-field"><span class="auto-label">End</span><input type="datetime-local" bind:value={eEnd} required /></label>
-      <label class="auto-field"><span class="auto-label">Tesla charged (kWh)</span><input type="number" min="0" step="0.01" bind:value={eKwh} required /></label>
-      <label class="auto-field">
-        <span class="auto-label">Plugged into</span>
-        <select bind:value={eSource}>
-          {#each batteries as d (d.sn)}<option value={d.sn}>{d.name}</option>{/each}
-        </select>
-      </label>
+      <label class="auto-field"><span class="auto-label">From (date)</span><input type="date" bind:value={eStart} required /></label>
+      <label class="auto-field"><span class="auto-label">To (date, inclusive)</span><input type="date" bind:value={eEnd} required /></label>
+      <label class="auto-field"><span class="auto-label">Home charging in the Tesla app (kWh)</span><input type="number" min="0" step="0.01" bind:value={eKwh} required /></label>
       <label class="auto-field"><span class="auto-label">Note</span><input type="text" bind:value={eNote} placeholder="Optional" /></label>
     </div>
     <button class="btn btn-primary" type="submit" style="margin-top:12px">Add entry</button>
   </form>
+  <div class="rp-detect">
+    <label class="hint" for="rp-minw">Count battery output of at least</label>
+    <input id="rp-minw" type="number" min="100" max="20000" step="50" bind:value={detectMinW} style="width:90px" />
+    <span class="hint">W as Tesla charging</span>
+    <button class="btn btn-ghost btn-tiny" type="button" onclick={saveDetect}>Save</button>
+  </div>
   {#if eMsg}<p class="hint" role="status">{eMsg}</p>{/if}
   {#if entries.length}
     <div class="table-scroll" style="margin-top:12px">
@@ -405,8 +435,8 @@
         <tbody>
           {#each entries as e (e.id)}
             <tr>
-              <td>{fmtDate(e.start_ts)} – {fmtDate(e.end_ts)}{#if e.from_session} <span class="hint">(session)</span>{/if}{#if e.note}<div class="hint">{e.note}</div>{/if}</td>
-              <td>{deviceName(e.source_sn)}</td>
+              <td>{fmtRange(e)}{#if e.from_session} <span class="hint">(session)</span>{/if}{#if e.note}<div class="hint">{e.note}</div>{/if}</td>
+              <td>{batteryCell(e)}</td>
               {#if e.pending}
                 <td class="num" colspan="4">
                   <span class="hint">battery gave {k(e.split?.source_output_kwh)} kWh · Tesla kWh?</span>
@@ -447,6 +477,7 @@
   .rp-kpis { flex-wrap: wrap; margin-bottom: 12px; }
   .report-out h3 { margin: 18px 0 8px; font-size: 15px; }
   .rp-list { margin: 0; padding-left: 18px; }
+  .rp-detect { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
   @media print {
     :global(body *) { visibility: hidden; }
     .report-out, .report-out :global(*) { visibility: visible; }
