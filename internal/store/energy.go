@@ -144,11 +144,18 @@ func energyMinutesFromRows(sn string, since, until float64, rows []map[string]an
 					row[dst] = numutil.FloatFrom(row, dst) + math.Max(0, (left+right)/2)*(end-cursor)/3600
 				}
 				row["solar_charge_diverted_wh"] = math.Min(numutil.FloatFrom(row, "solar_charge_diverted_wh"), numutil.FloatFrom(row, "output_wh"))
+				// A linked EcoFlow's PV is part of the inverter's solar, but
+				// not of its portal production; keep it apart to add back.
+				if a, z := numutil.FloatFrom(prev, "additional_solar_w"), numutil.FloatFrom(r, "additional_solar_w"); a > 0 || z > 0 {
+					left, right := a+(z-a)*(cursor-from)/dt, a+(z-a)*(end-from)/dt
+					row[linkedSolarWh] = numutil.FloatFrom(row, linkedSolarWh) + (left+right)/2*(end-cursor)/3600
+				}
 			}
 			cursor = end
 		}
 	}
-	// Reported interval production replaces only solar energy. Keep measured
+	// Reported interval production replaces only the inverter's own solar
+	// energy; a linked EcoFlow's PV measured in the same minutes is added. Keep measured
 	// battery charging, consumption and SOC independent. Split uniformly for
 	// chart resolution; the interval total remains the portal's exact value.
 	for _, p := range portal {
@@ -163,7 +170,7 @@ func energyMinutesFromRows(sn string, since, until float64, rows []map[string]an
 				row = map[string]any{"ts": float64(b), "bucket": float64(b), "sample_count": 0.0}
 				buckets[b] = row
 			}
-			row["solar_wh"] = numutil.FloatFrom(p, "solar_wh") / 30
+			row["solar_wh"] = numutil.FloatFrom(p, "solar_wh")/30 + numutil.FloatFrom(row, linkedSolarWh)
 			row["solar_coverage_s"] = 60.0
 			row["solar_energy_source"] = "siseli_portal"
 		}
@@ -175,6 +182,7 @@ func energyMinutesFromRows(sn string, since, until float64, rows []map[string]an
 	siseli := strings.HasPrefix(sn, "siseli:")
 	out := []map[string]any{}
 	for b, row := range buckets {
+		delete(row, linkedSolarWh)
 		if siseli {
 			row["input_wh"] = numutil.FloatFrom(row, "solar_wh")
 		}
@@ -185,6 +193,10 @@ func energyMinutesFromRows(sn string, since, until float64, rows []map[string]an
 	sort.Slice(out, func(i, j int) bool { return numutil.FloatFrom(out[i], "ts") < numutil.FloatFrom(out[j], "ts") })
 	return out
 }
+
+// linkedSolarWh is a minute's integrated additional_solar_w: the PV of an
+// EcoFlow linked to a Siseli inverter. It only lives while minutes are built.
+const linkedSolarWh = "_linked_solar_wh"
 
 // energyGap is the longest interval between two readings that is integrated
 // rather than treated as an outage. Cloud polling explicitly supplies its

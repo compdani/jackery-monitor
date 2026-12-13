@@ -63,6 +63,42 @@ func TestSampleThinnerKeepsEnergyAndOutages(t *testing.T) {
 	}
 }
 
+// additional_solar_w is left out of a reading while it is 0, so the
+// average treats a missing value as 0 rather than skipping it.
+func TestSampleThinnerAveragesLinkedSolar(t *testing.T) {
+	th := &SampleThinner{SN: "siseli:T", Interval: ThinInterval}
+	kept := []map[string]any{}
+	start := 1794700800.0
+	for i := 0; i <= 720; i++ { // one hour, 5 s apart: 30 s at 120 W, 30 s missing
+		row := map[string]any{"ts": start + float64(i)*5, "solar_input_w": 300.0}
+		if i/6%2 == 0 {
+			row["additional_solar_w"] = 120.0
+		}
+		kept = append(kept, th.Add(row)...)
+	}
+	if last := th.Flush(); last != nil {
+		kept = append(kept, last)
+	}
+	var full, thin float64
+	for i := 1; i <= 720; i++ {
+		a, b := 0.0, 0.0
+		if (i-1)/6%2 == 0 {
+			a = 120
+		}
+		if i/6%2 == 0 {
+			b = 120
+		}
+		full += (a + b) / 2 * 5 / 3600
+	}
+	for i := 1; i < len(kept); i++ {
+		dt := numutil.FloatFrom(kept[i], "ts") - numutil.FloatFrom(kept[i-1], "ts")
+		thin += (numutil.FloatFrom(kept[i-1], "additional_solar_w") + numutil.FloatFrom(kept[i], "additional_solar_w")) / 2 * dt / 3600
+	}
+	if len(kept) > 70 || math.Abs(thin-full) > 1.5 {
+		t.Fatal(len(kept), thin, full)
+	}
+}
+
 func TestThinSamplesDryRunThenApply(t *testing.T) {
 	s := predictionStore(t)
 	sn := "ecoflow:T"

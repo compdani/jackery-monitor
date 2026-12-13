@@ -324,3 +324,54 @@ func TestSiseliChargedIsLiveSolarWithoutPortal(t *testing.T) {
 		t.Fatal(totals)
 	}
 }
+
+// Portal production covers only the inverter's own panels; the linked
+// EcoFlow's PV (additional_solar_w) in the same half-hour is added to it.
+func TestPortalProductionKeepsLinkedEcoflowSolar(t *testing.T) {
+	s := predictionStore(t)
+	start := math.Floor(1794762000.0/1800) * 1800
+	for i := 0; i <= 40; i++ {
+		ts := start + float64(i)*60
+		row := map[string]any{"ts": ts, "solar_input_w": 300.0, "input_power_w": 300.0, "output_power_w": 0.0}
+		if i%2 == 0 { // left out when the EcoFlow's PV is 0
+			row["additional_solar_w"] = 120.0
+		}
+		if err := s.Put("samples", SampleKey("siseli:99", ts), "siseli:99", row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Put("samples", "portal:99", "siseli:99", map[string]any{"ts": start, "interval_s": 1800.0, "solar_wh": 435.0, "_energy_kind": "portal_solar"}); err != nil {
+		t.Fatal(err)
+	}
+	minutes, err := s.EnergyMinutes("siseli:99", start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var half, after float64
+	for _, m := range minutes {
+		if _, ok := m[linkedSolarWh]; ok {
+			t.Fatal("helper field leaked", m)
+		}
+		if numutil.FloatFrom(m, "ts") < start+1800 {
+			half += numutil.FloatFrom(m, "solar_wh")
+		} else {
+			after += numutil.FloatFrom(m, "solar_wh")
+		}
+	}
+	// Alternating 120 W and missing (0) averages 60 W: 30 Wh per half-hour.
+	if math.Abs(half-(435+30)) > 1e-6 {
+		t.Fatal("reported half-hour", half)
+	}
+	// Unreported minutes keep the live estimate, which already includes it.
+	if math.Abs(after-300*600/3600.0) > 1e-6 {
+		t.Fatal("live estimate", after)
+	}
+	rolled, err := s.EnergySummary("siseli:99", 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	totals := EnergyTotals(rolled, start+7200, 0)["lifetime"].(map[string]any)
+	if math.Abs(numutil.FloatFrom(totals, "input_wh")-(465+50)) > 1e-6 {
+		t.Fatal(totals)
+	}
+}

@@ -6,6 +6,12 @@ reported production is stored there with a stable device/interval key and
 revision does not add energy a second time. Reported solar overrides estimated
 solar only; consumption and grid energy remain independent.
 
+The portal only knows the inverter's own panels. A linked EcoFlow's PV is part of
+the inverter's live `solar_input_w`, and each reading also carries it separately
+as `additional_solar_w` (left out while it is 0). In a reported half-hour, solar is
+the portal value plus the integrated `additional_solar_w`. Thinning averages that
+field like the other power fields, counting a missing value as 0.
+
 A Siseli inverter's charged energy (`input_wh`) is its solar production: the
 portal's interval totals where reported, else the live solar estimate. Its
 `input_power_w` (solar + grid at the inverter) is not integrated, because PV that

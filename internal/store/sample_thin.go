@@ -28,7 +28,12 @@ func ThinnedDevice(sn string) bool {
 // integrating the kept readings gives (almost exactly) the same energy as
 // integrating every reading. Everything else is the latest value.
 var averagedPower = []string{"input_power_w", "output_power_w", "solar_input_w", "ac_input_w",
-	"solar_charge_diverted_w", "transfer_in_w", "input_w", "output_w", "solar_w"}
+	"solar_charge_diverted_w", "transfer_in_w", "input_w", "output_w", "solar_w", "additional_solar_w"}
+
+// zeroWhenMissing are averaged fields a reading leaves out when they are 0:
+// a Siseli inverter only carries additional_solar_w while its linked
+// EcoFlow's PV produces.
+var zeroWhenMissing = map[string]bool{"additional_solar_w": true}
 
 // SampleThinner condenses a time-ordered stream of one device's readings.
 // Feed each reading to Add and store what it returns; call Flush at the end.
@@ -70,6 +75,9 @@ func (t *SampleThinner) Add(row map[string]any) []map[string]any {
 	for _, f := range averagedPower {
 		a, okA := numutil.Float(t.prev[f])
 		b, okB := numutil.Float(row[f])
+		if zeroWhenMissing[f] {
+			okA, okB = true, true
+		}
 		if okA && okB {
 			t.sums[f] += (a + b) / 2 * dt
 			t.spans[f] += dt
@@ -96,7 +104,7 @@ func (t *SampleThinner) emit() map[string]any {
 		out[k] = v
 	}
 	for _, f := range averagedPower {
-		if out[f] != nil && t.spans[f] > 0 {
+		if t.spans[f] > 0 && (out[f] != nil || zeroWhenMissing[f] && t.sums[f] > 0) {
 			out[f] = t.sums[f] / t.spans[f]
 		}
 	}
