@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -134,12 +133,10 @@ var thinTotals = []string{"input_wh", "output_wh", "solar_wh", "ac_input_wh", "s
 // energy by at most half an interval at each segment edge.
 func thinTolerance(before float64) float64 { return math.Max(20, math.Abs(before)*0.005) }
 
-var errThinDryRun = errors.New("dry run")
-
 // ThinSamples condenses old Siseli and EcoFlow readings to one per minute,
 // one day per transaction. Each day is rebuilt from its readings before and
 // after; a day whose totals would move by more than the tolerance is left
-// alone. energy_minutes is not rewritten. Without Apply every day rolls back.
+// alone. energy_minutes is not rewritten. Without Apply nothing is written.
 func (s *Store) ThinSamples(ctx context.Context, opt ThinOptions) error {
 	if opt.Loc == nil {
 		opt.Loc = time.UTC
@@ -203,126 +200,145 @@ func (s *Store) thinDevice(ctx context.Context, sn string, opt ThinOptions) erro
 }
 
 func (s *Store) thinDay(ctx context.Context, sn string, start, end float64, apply bool, month *ThinnedMonth) error {
-	var stats struct {
-		before, after           int
-		bytesBefore, bytesAfter int64
-		diff                    float64
-		field                   string
-		skip                    bool
-	}
-	err := s.App.RunInTransaction(func(app core.App) error {
-		tx := &Store{App: app, ctx: ctx}
-		var rows []thinRow
-		if err := tx.query(`SELECT id,ts,payload FROM samples WHERE device_sn={:sn} AND ts>={:start} AND ts<{:end}
+	var rows []thinRow
+	if err := s.query(`SELECT id,ts,payload FROM samples WHERE device_sn={:sn} AND ts>={:start} AND ts<{:end}
  AND json_extract(payload,'$.bucket') IS NULL AND json_extract(payload,'$._energy_kind') IS NULL ORDER BY ts,id`).
-			Bind(dbx.Params{"sn": sn, "start": start, "end": end}).All(&rows); err != nil {
-			return err
-		}
-		if len(rows) == 0 {
-			return errThinDryRun
-		}
-		thinner := &SampleThinner{SN: sn, Interval: ThinInterval}
-		keep := map[string]map[string]any{}
-		for _, r := range rows {
-			stats.before++
-			stats.bytesBefore += int64(len(r.Payload))
-			var p map[string]any
-			if err := json.Unmarshal([]byte(r.Payload), &p); err != nil {
-				return err
-			}
-			p["ts"], p["_thin_id"] = r.TS, r.ID
-			for _, k := range thinner.Add(p) {
-				keep[k["_thin_id"].(string)] = k
-			}
-		}
-		if last := thinner.Flush(); last != nil {
-			keep[last["_thin_id"].(string)] = last
-		}
-		if len(keep) >= len(rows) {
-			return errThinDryRun // already one a minute
-		}
-		beforeTotals, err := tx.thinTotals(sn, start, end)
-		if err != nil {
-			return err
-		}
-		for _, r := range rows {
-			k, ok := keep[r.ID]
-			if !ok {
-				if _, err := tx.query("DELETE FROM samples WHERE id={:id}").Bind(dbx.Params{"id": r.ID}).Execute(); err != nil {
-					return err
-				}
-				continue
-			}
-			delete(k, "_thin_id")
-			b, err := json.Marshal(k)
-			if err != nil {
-				return err
-			}
-			stats.after++
-			stats.bytesAfter += int64(len(b))
-			if _, err := tx.query("UPDATE samples SET payload={:p} WHERE id={:id}").Bind(dbx.Params{"p": string(b), "id": r.ID}).Execute(); err != nil {
-				return err
-			}
-		}
-		afterTotals, err := tx.thinTotals(sn, start, end)
-		if err != nil {
-			return err
-		}
-		for _, f := range thinTotals {
-			d := math.Abs(afterTotals[f] - beforeTotals[f])
-			if d > stats.diff {
-				stats.diff, stats.field = d, f
-			}
-			if d > thinTolerance(beforeTotals[f]) {
-				stats.skip = true
-			}
-		}
-		if stats.skip || !apply {
-			return errThinDryRun
-		}
-		return nil
-	})
-	if err != nil && !errors.Is(err, errThinDryRun) {
+		Bind(dbx.Params{"sn": sn, "start": start, "end": end}).All(&rows); err != nil {
 		return err
 	}
-	if stats.before == 0 {
+	if len(rows) == 0 {
 		return nil
 	}
 	month.Days++
-	if stats.skip {
-		month.Skipped++
-		month.SkippedMaxDiffWh = math.Max(month.SkippedMaxDiffWh, stats.diff)
-		month.Before += stats.before
-		month.After += stats.before
-		month.BytesBefore += stats.bytesBefore
-		month.BytesAfter += stats.bytesBefore
+	bytesBefore := int64(0)
+	thinner := &SampleThinner{SN: sn, Interval: ThinInterval}
+	keep := map[string]map[string]any{}
+	for _, r := range rows {
+		bytesBefore += int64(len(r.Payload))
+		var p map[string]any
+		if err := json.Unmarshal([]byte(r.Payload), &p); err != nil {
+			return err
+		}
+		p["ts"], p["_thin_id"] = r.TS, r.ID
+		for _, k := range thinner.Add(p) {
+			keep[k["_thin_id"].(string)] = k
+		}
+	}
+	if last := thinner.Flush(); last != nil {
+		keep[last["_thin_id"].(string)] = last
+	}
+	leave := func() {
+		month.Before += len(rows)
+		month.After += len(rows)
+		month.BytesBefore += bytesBefore
+		month.BytesAfter += bytesBefore
+	}
+	if len(keep) >= len(rows) {
+		leave() // already one a minute
 		return nil
 	}
-	if stats.after == 0 { // already thin
-		stats.after, stats.bytesAfter = stats.before, stats.bytesBefore
+	updates := map[string]string{}
+	bytesAfter := int64(0)
+	for id, k := range keep {
+		delete(k, "_thin_id")
+		b, err := json.Marshal(k)
+		if err != nil {
+			return err
+		}
+		updates[id] = string(b)
+		bytesAfter += int64(len(b))
 	}
-	month.Before += stats.before
-	month.After += stats.after
-	month.BytesBefore += stats.bytesBefore
-	month.BytesAfter += stats.bytesAfter
-	if stats.diff > month.MaxDiffWh {
-		month.MaxDiffWh, month.MaxDiffField = stats.diff, stats.field
+
+	// Check in memory: rebuild the day from the stored readings, then from the
+	// same readings with this day's raw ones replaced by the kept ones.
+	// Nothing is written unless the check passes and apply is set, so a dry
+	// run never takes the write lock from a running server.
+	input, err := s.energyInputRows(sn, start, end)
+	if err != nil {
+		return err
+	}
+	thinned := make([]map[string]any, 0, len(input))
+	for _, r := range input {
+		ts := numutil.FloatFrom(r, "ts")
+		if ts >= start && ts < end && r["bucket"] == nil && r["_energy_kind"] == nil {
+			continue
+		}
+		thinned = append(thinned, r)
+	}
+	for _, k := range keep {
+		thinned = append(thinned, k)
+	}
+	before := dayTotals(energyMinutesFromRows(sn, start, end, input))
+	after := dayTotals(energyMinutesFromRows(sn, start, end, thinned))
+	diff, field, skip := 0.0, "", false
+	for _, f := range thinTotals {
+		d := math.Abs(after[f] - before[f])
+		if d > diff {
+			diff, field = d, f
+		}
+		if d > thinTolerance(before[f]) {
+			skip = true
+		}
+	}
+	if skip {
+		month.Skipped++
+		month.SkippedMaxDiffWh = math.Max(month.SkippedMaxDiffWh, diff)
+		leave()
+		return nil
+	}
+	if apply {
+		if err := s.thinWrite(ctx, rows, updates); err != nil {
+			return err
+		}
+	}
+	month.Before += len(rows)
+	month.After += len(keep)
+	month.BytesBefore += bytesBefore
+	month.BytesAfter += bytesAfter
+	if diff > month.MaxDiffWh {
+		month.MaxDiffWh, month.MaxDiffField = diff, field
 	}
 	return nil
 }
 
-// thinTotals rebuilds a day's energy from its readings, as a rebuild of
-// energy_minutes would.
-func (s *Store) thinTotals(sn string, start, end float64) (map[string]float64, error) {
-	minutes, err := s.energyMinutesRange(sn, start, end)
-	if err != nil {
-		return nil, err
-	}
+// thinWrite replaces one day's readings in a single short transaction that
+// only writes, so it waits for the server's lock instead of failing.
+func (s *Store) thinWrite(ctx context.Context, rows []thinRow, updates map[string]string) error {
+	return s.App.RunInTransaction(func(app core.App) error {
+		tx := &Store{App: app, ctx: ctx}
+		var drop []any
+		flush := func() error {
+			if len(drop) == 0 {
+				return nil
+			}
+			_, err := app.DB().Delete("samples", dbx.In("id", drop...)).WithContext(ctx).Execute()
+			drop = drop[:0]
+			return err
+		}
+		for _, r := range rows {
+			p, ok := updates[r.ID]
+			if ok {
+				if _, err := tx.query("UPDATE samples SET payload={:p} WHERE id={:id}").Bind(dbx.Params{"p": p, "id": r.ID}).Execute(); err != nil {
+					return err
+				}
+				continue
+			}
+			if drop = append(drop, r.ID); len(drop) == 500 {
+				if err := flush(); err != nil {
+					return err
+				}
+			}
+		}
+		return flush()
+	})
+}
+
+func dayTotals(minutes []map[string]any) map[string]float64 {
 	out := map[string]float64{}
 	for _, m := range minutes {
 		for _, f := range thinTotals {
 			out[f] += numutil.FloatFrom(m, f)
 		}
 	}
-	return out, nil
+	return out
 }

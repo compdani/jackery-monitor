@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	numutil "github.com/compdani/jackery-monitor/internal/num"
+	"github.com/pocketbase/pocketbase/core"
 )
 
 // Readings every 5 s with a spike between kept readings, then an outage.
@@ -90,7 +91,21 @@ func TestThinSamplesDryRunThenApply(t *testing.T) {
 	if count() != total || len(months) != 1 || months[0].Before != 840 || months[0].After >= 100 || months[0].Skipped != 0 {
 		t.Fatal(count(), total, months)
 	}
-	before, _ := s.thinTotals(sn, 1794700800-86400, 1794700800+86400)
+	totals := func() map[string]float64 {
+		m, _ := s.energyMinutesRange(sn, 1794700800-86400, 1794700800+86400)
+		return dayTotals(m)
+	}
+	// A dry run only reads, so it works while another writer holds the lock.
+	if err := s.App.RunInTransaction(func(app core.App) error {
+		if _, err := app.DB().NewQuery("UPDATE samples SET ts=ts WHERE id=''").Execute(); err != nil {
+			return err
+		}
+		months = nil
+		return s.ThinSamples(context.Background(), opt)
+	}); err != nil || len(months) != 1 {
+		t.Fatal(err, months)
+	}
+	before := totals()
 	opt.Apply, months = true, nil
 	if err := s.ThinSamples(context.Background(), opt); err != nil {
 		t.Fatal(err)
@@ -98,7 +113,7 @@ func TestThinSamplesDryRunThenApply(t *testing.T) {
 	if count() != total-840+months[0].After {
 		t.Fatal(count(), months)
 	}
-	after, _ := s.thinTotals(sn, 1794700800-86400, 1794700800+86400)
+	after := totals()
 	if math.Abs(after["output_wh"]-before["output_wh"]) > 5 || after["output_wh"] < 9 {
 		t.Fatal(before, after)
 	}

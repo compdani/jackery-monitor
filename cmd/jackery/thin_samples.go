@@ -88,7 +88,7 @@ func thinSamplesCommand(app *pocketbase.PocketBase) *cobra.Command {
 			fmt.Fprintf(out, "%d days were left whole because a rebuilt daily total would have moved by more than 20 Wh or 0.5%%.\n", skipped)
 		}
 		if !apply {
-			fmt.Fprintln(out, "Dry run: every day was checked and rolled back. Nothing changed.")
+			fmt.Fprintln(out, "Dry run: every day was checked in memory. Nothing changed.")
 			return nil
 		}
 		fmt.Fprintln(out, "Stored charts and totals were not touched.")

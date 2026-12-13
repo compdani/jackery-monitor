@@ -18,6 +18,17 @@ func (s *Store) EnergyMinutes(sn string, since float64) ([]map[string]any, error
 	return s.energyMinutesRange(sn, since, 0)
 }
 func (s *Store) energyMinutesRange(sn string, since, until float64) ([]map[string]any, error) {
+	rows, err := s.energyInputRows(sn, since, until)
+	if err != nil {
+		return nil, err
+	}
+	return energyMinutesFromRows(sn, since, until, rows), nil
+}
+
+// energyInputRows loads the samples energyMinutesFromRows needs for a range:
+// the range with half an hour either side, plus the nearest raw reading
+// beyond each end.
+func (s *Store) energyInputRows(sn string, since, until float64) ([]map[string]any, error) {
 	readUntil := until
 	if readUntil > 0 {
 		readUntil += 1800
@@ -45,6 +56,10 @@ func (s *Store) energyMinutesRange(sn string, since, until float64) ([]map[strin
 			rows = append(rows, neighbor)
 		}
 	}
+	return rows, nil
+}
+
+func energyMinutesFromRows(sn string, since, until float64, rows []map[string]any) []map[string]any {
 	sort.SliceStable(rows, func(i, j int) bool { return numutil.FloatFrom(rows[i], "ts") < numutil.FloatFrom(rows[j], "ts") })
 	buckets := map[int64]map[string]any{}
 	raw := []map[string]any{}
@@ -168,7 +183,7 @@ func (s *Store) energyMinutesRange(sn string, since, until float64) ([]map[strin
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return numutil.FloatFrom(out[i], "ts") < numutil.FloatFrom(out[j], "ts") })
-	return out, nil
+	return out
 }
 
 // energyGap is the longest interval between two readings that is integrated
