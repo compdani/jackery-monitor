@@ -191,6 +191,10 @@ var apiRoutes = []apiRoute{
 		prefixes: []string{"/api/backup/"},
 		handle:   (*Server).backupRoutes,
 	},
+	{
+		exact:  []string{"/api/raw_capture", "/api/raw_capture/export"},
+		handle: (*Server).rawCaptureRoutes,
+	},
 }
 
 func (s *Server) dispatchTable(routes []apiRoute, w http.ResponseWriter, r *http.Request, b map[string]any) bool {

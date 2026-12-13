@@ -99,16 +99,7 @@ func (s *Store) energyMinutesRange(sn string, since, until float64) ([]map[strin
 		prev := raw[i-1]
 		from, to := numutil.FloatFrom(prev, "ts"), numutil.FloatFrom(r, "ts")
 		dt := to - from
-		// Cloud polling explicitly supplies its expected gap. Other sources
-		// retain the short outage cutoff rather than bridging long outages.
-		baseGap := 300.0
-		// Historical Siseli observations predate the explicit cadence field.
-		// Allow the default five-minute poll plus network overhead for those.
-		if strings.HasPrefix(sn, "siseli:") {
-			baseGap = 480
-		}
-		maxGap := math.Min(MaxEnergyGapSeconds, math.Max(baseGap, math.Max(numutil.FloatFrom(prev, "energy_max_gap_s"), numutil.FloatFrom(r, "energy_max_gap_s"))))
-		if dt <= 0 || dt > maxGap {
+		if dt <= 0 || dt > energyGap(sn, prev, r) {
 			continue
 		}
 		integrationFrom, integrationTo := math.Max(from, math.Floor(since/60)*60), to
@@ -162,14 +153,35 @@ func (s *Store) energyMinutesRange(sn string, since, until float64) ([]map[strin
 			row["solar_energy_source"] = "siseli_portal"
 		}
 	}
+	// A Siseli inverter's "charged" is its solar production: the portal's
+	// interval totals, else the live estimate above. Its input_power_w is
+	// solar plus grid at the inverter, which includes PV that only passed
+	// through to the load, so integrating it overstated charging ~2.5x.
+	siseli := strings.HasPrefix(sn, "siseli:")
 	out := []map[string]any{}
 	for b, row := range buckets {
+		if siseli {
+			row["input_wh"] = numutil.FloatFrom(row, "solar_wh")
+		}
 		if float64(b) >= since && (until == 0 || float64(b) < until) {
 			out = append(out, row)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return numutil.FloatFrom(out[i], "ts") < numutil.FloatFrom(out[j], "ts") })
 	return out, nil
+}
+
+// energyGap is the longest interval between two readings that is integrated
+// rather than treated as an outage. Cloud polling explicitly supplies its
+// expected gap; other sources keep the short cutoff.
+func energyGap(sn string, prev, r map[string]any) float64 {
+	baseGap := 300.0
+	// Historical Siseli observations predate the explicit cadence field.
+	// Allow the default five-minute poll plus network overhead for those.
+	if strings.HasPrefix(sn, "siseli:") {
+		baseGap = 480
+	}
+	return math.Min(MaxEnergyGapSeconds, math.Max(baseGap, math.Max(numutil.FloatFrom(prev, "energy_max_gap_s"), numutil.FloatFrom(r, "energy_max_gap_s"))))
 }
 func (s *Store) CorrectOutput(sn string, start, end, power float64) (map[string]any, error) {
 	if sn == "" || math.IsNaN(start) || math.IsNaN(end) || math.IsNaN(power) || math.IsInf(start, 0) || math.IsInf(end, 0) || math.IsInf(power, 0) || start < 0 || power < 0 || end <= start || end-start > 86400 {
@@ -180,6 +192,11 @@ func (s *Store) CorrectOutput(sn string, start, end, power float64) (map[string]
 	count := 0
 	err := s.App.RunInTransaction(func(app core.App) error {
 		tx := &Store{App: app}
+		if cutoff, err := tx.EnergyCutoff(sn); err != nil {
+			return err
+		} else if first < cutoff {
+			return ErrEnergyArchived
+		}
 		minutes, err := tx.EnergyMinutes(sn, first)
 		if err != nil {
 			return err
@@ -347,10 +364,15 @@ func (s *Store) DecorateHistorySOCMulti(sn string, groups [][]map[string]any, ma
 	if mainCapacity <= 0 || packCapacity <= 0 {
 		return nil
 	}
+	// Archived hours already hold their pack-weighted battery %.
+	cutoff, err := s.EnergyCutoff(sn)
+	if err != nil {
+		return err
+	}
 	minTS, maxTS := math.Inf(1), math.Inf(-1)
 	for _, history := range groups {
 		for _, row := range history {
-			if row["battery_pct"] == nil {
+			if row["battery_pct"] == nil || numutil.FloatFrom(row, "ts") < cutoff {
 				continue
 			}
 			ts := numutil.FloatFrom(row, "ts")
@@ -378,7 +400,7 @@ func (s *Store) DecorateHistorySOCMulti(sn string, groups [][]map[string]any, ma
 	}
 	for _, history := range groups {
 		for _, row := range history {
-			if row["battery_pct"] == nil {
+			if row["battery_pct"] == nil || numutil.FloatFrom(row, "ts") < cutoff {
 				continue
 			}
 			target := numutil.FloatFrom(row, "ts")

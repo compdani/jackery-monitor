@@ -31,3 +31,45 @@ network discovery are retired. Local scheduling, retention, and setup restore
 remain migration work. Preserve the encryption key separately until verified
 key-inclusive backup/recovery is implemented. Do not remove volumes during
 updates (`docker compose down -v` deletes persistent data).
+
+## Summarizing old energy history
+
+Months older than last month can be saved as permanent hourly and daily
+summaries. Start with the dry run, which saves nothing and prints each month's
+totals:
+
+```sh
+docker compose exec jackery-monitor /app/jackery archive-energy --dir=/data/pb_data
+```
+
+Add `--apply` to save the summaries and use them for those months. After that,
+readings in those months can't be corrected. Nothing is deleted.
+
+## Thinning Siseli and Delta readings
+
+The Siseli inverter and EcoFlow Delta report every few seconds. The server now
+stores about one reading a minute for them, carrying the average power since the
+previous stored reading, so energy totals stay the same. Live status, rules and
+controllers still see every reading.
+
+Readings saved before that change can be condensed the same way, once. Make a
+backup first, then start with the dry run. It checks every day and changes
+nothing:
+
+```sh
+docker compose exec jackery-monitor /app/jackery thin-samples --dir=/data/pb_data
+```
+
+It leaves the last full day and today alone (`--keep-days`), and any day whose
+rebuilt totals would move by more than 20 Wh or 0.5%. Add `--apply` to thin the
+readings. Stored charts and totals aren't rewritten.
+
+The database reuses the freed space, but the file only shrinks after a vacuum.
+That needs the app stopped and free disk about the size of the database, so
+run the apply step this way instead:
+
+```sh
+docker compose stop jackery-monitor
+docker compose run --rm jackery-monitor thin-samples --apply --vacuum --dir=/data/pb_data
+docker compose start jackery-monitor
+```

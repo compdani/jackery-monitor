@@ -44,8 +44,18 @@ func payload(r *core.Record) (map[string]any, error) {
 	e := json.Unmarshal([]byte(r.GetString("payload")), &p)
 	return p, e
 }
+
+// Put inserts or replaces a record. Samples and battery packs from an archived
+// month return ErrEnergyArchived.
 func (s *Store) Put(collection, key, device string, p map[string]any) error {
 	return s.App.RunInTransaction(func(app core.App) error {
+		if at, ok := p["ts"].(float64); ok && (collection == "samples" || collection == "battery_packs") {
+			if cutoff, err := (&Store{App: app}).EnergyCutoff(device); err != nil {
+				return err
+			} else if at < cutoff {
+				return ErrEnergyArchived
+			}
+		}
 		r, e := app.FindFirstRecordByData(collection, "key", key)
 		if e != nil {
 			if !errors.Is(e, sql.ErrNoRows) {

@@ -40,6 +40,10 @@ type Server struct {
 	PublicDir string
 	// Cloud is the Jackery cloud client; nil disables polling and RPC routes.
 	Cloud jackery.Client
+	// raw records device messages on request (Settings → Backup).
+	raw rawCapture
+	// thin keeps one reading a minute for high-rate devices (Siseli, Delta).
+	thin sampleThin
 	// CFAccess verifies Cloudflare Access assertions when configured.
 	CFAccess *CFAccess
 	// FleetIO holds the fleet transports; tests inject fakes so they never
@@ -737,7 +741,7 @@ func (s *Server) persistObservation(ctx context.Context, p map[string]any) {
 					if packStamp <= 0 {
 						packStamp = stamp
 					}
-					if e := s.Store.Put("battery_packs", fmt.Sprintf("packs:%s:%.6f", sn, packStamp), sn, map[string]any{"ts": packStamp, "packs": packs}); e != nil {
+					if e := s.Store.Put("battery_packs", fmt.Sprintf("packs:%s:%.6f", sn, packStamp), sn, map[string]any{"ts": packStamp, "packs": packs}); e != nil && !errors.Is(e, store.ErrEnergyArchived) {
 						s.Store.App.Logger().Error("persist battery packs", "error", e)
 					}
 				}
@@ -762,8 +766,12 @@ func (s *Server) persistObservation(ctx context.Context, p map[string]any) {
 						row["solar_w"] = solar - xfer
 					}
 				}
-				if e := s.Store.Put("samples", fmt.Sprintf("observation:%s:%.6f", sn, stamp), sn, row); e != nil {
-					s.Store.App.Logger().Error("persist telemetry", "error", e)
+				// A device offline for months keeps repeating its last reading.
+				for _, keep := range s.thin.add(sn, row) {
+					key := fmt.Sprintf("observation:%s:%.6f", sn, num.FloatFrom(keep, "ts"))
+					if e := s.Store.Put("samples", key, sn, keep); e != nil && !errors.Is(e, store.ErrEnergyArchived) {
+						s.Store.App.Logger().Error("persist telemetry", "error", e)
+					}
 				}
 			}
 		}

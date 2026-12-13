@@ -31,6 +31,8 @@ type Reconciliation struct {
 	SourceWh         map[string]float64 `json:"source_wh,omitempty"`
 	DestinationWh    map[string]float64 `json:"destination_wh,omitempty"`
 	AttachmentBytes  int64              `json:"attachment_bytes,omitempty"`
+	// SkippedArchived counts readings from months already summarized here.
+	SkippedArchived int `json:"skipped_archived,omitempty"`
 }
 type historyTable struct {
 	name, collection string
@@ -277,7 +279,10 @@ func (s *Store) ImportHistory(ctx context.Context, path string, opt HistoryImpor
 				} else if e != nil && !errors.Is(e, sql.ErrNoRows) {
 					return e
 				}
-				if err := st.Put(spec.collection, key, sn, p); err != nil {
+				if err := st.Put(spec.collection, key, sn, p); errors.Is(err, ErrEnergyArchived) {
+					r.SkippedArchived++
+					continue
+				} else if err != nil {
 					return err
 				}
 				// Remove only old archival duplicates of the same logical source row.

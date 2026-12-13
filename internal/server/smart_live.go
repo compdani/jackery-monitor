@@ -417,7 +417,7 @@ func (s *Server) smartAnalytics(w http.ResponseWriter, sn string, days int, deci
 		if sun <= 0 || sun > float64(time.Now().Unix()) {
 			continue
 		}
-		actual, e := s.Store.SystemSOCAt(sn, sun, 0, 0)
+		actual, e := s.sunriseSOC(sn, d, 0, 0)
 		if e != nil {
 			storageError(w, e)
 			return

@@ -76,6 +76,18 @@ func (c *Cloud) ensureMQTT(ctx context.Context) error {
 		if len(message.Payload()) > 2<<20 {
 			return
 		}
+		if tap := c.RawTap; tap != nil {
+			var body any
+			sn := ""
+			if json.Unmarshal(message.Payload(), &body) == nil {
+				if m, ok := body.(map[string]any); ok {
+					sn = stringValue(m["deviceSn"])
+				}
+			} else {
+				body = string(message.Payload())
+			}
+			tap("mqtt", sn, body)
+		}
 		if push, ok := DecodePush(message.Payload(), float64(time.Now().UnixNano())/1e9); ok {
 			select {
 			case queue <- push:

@@ -168,7 +168,7 @@ func (s *Server) newEcoflowClient(c ecoflow.Credentials) *ecoflow.Client {
 	if mqtt == nil {
 		mqtt = &ecoflow.PahoTransport{}
 	}
-	return ecoflow.NewClient(ecoflow.ClientOptions{Email: c.Email, Password: c.Password, APIHost: c.APIHost, MQTTClientID: c.MQTTClientID, HTTP: s.FleetIO.EcoFlowHTTP, MQTT: mqtt, OnUpdate: s.ecoflowUpdate})
+	return ecoflow.NewClient(ecoflow.ClientOptions{Email: c.Email, Password: c.Password, APIHost: c.APIHost, MQTTClientID: c.MQTTClientID, HTTP: s.FleetIO.EcoFlowHTTP, MQTT: mqtt, OnUpdate: s.ecoflowUpdate, RawTap: s.rawEcoFlow})
 }
 
 // ecoflowUpdate ports _ecoflow_on_update: cache, persist and re-record the

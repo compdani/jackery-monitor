@@ -1,7 +1,6 @@
 package store
 
 import (
-	"github.com/pocketbase/dbx"
 	"math"
 	"sort"
 	"time"
@@ -10,18 +9,23 @@ import (
 // Split numeric summaries by UTC quarter-hour, then apply the location's offset
 // at each timestamp. This preserves modern hour/half-hour/quarter-hour timezone
 // boundaries and DST transitions without reading raw telemetry.
-func (s *Store) zonedEnergySummary(sn string, since float64) ([]energySummary, error) {
+func (s *Store) zonedEnergySummary(sn string, since, until float64) ([]energySummary, error) {
 	if err := s.EnsureEnergyRollups(sn); err != nil {
 		return nil, err
 	}
+	source, params, err := s.energyRows(sn, since, until)
+	if err != nil {
+		return nil, err
+	}
 	var rows []energySummary
-	query := `SELECT min(ts) AS ts,` + summaryColumns + `,max(solar_w) AS peak_solar_w,max(output_w) AS peak_output_w,min(CASE WHEN has_soc THEN soc END) AS min_soc,max(CASE WHEN has_soc THEN soc END) AS max_soc
- FROM energy_minutes WHERE device_sn={:sn} AND ts>={:since} GROUP BY cast(ts/900 AS INTEGER) ORDER BY ts`
-	err := s.query(query).Bind(dbx.Params{"sn": sn, "since": since}).All(&rows)
+	err = s.query(`SELECT min(ts) AS ts,` + summaryColumns + `,` + rangeColumns + `
+ FROM ` + source + ` GROUP BY cast(ts/900 AS INTEGER) ORDER BY ts`).Bind(params).All(&rows)
 	return rows, err
 }
-func (s *Store) EnergySummaryAtLocation(sn string, since float64, loc *time.Location) ([]map[string]any, error) {
-	rows, err := s.zonedEnergySummary(sn, since)
+
+// EnergySummaryAtLocation covers [since, until); until 0 is open-ended.
+func (s *Store) EnergySummaryAtLocation(sn string, since, until float64, loc *time.Location) ([]map[string]any, error) {
+	rows, err := s.zonedEnergySummary(sn, since, until)
 	if err != nil {
 		return nil, err
 	}
@@ -33,7 +37,7 @@ func (s *Store) EnergySummaryAtLocation(sn string, since float64, loc *time.Loca
 	return out, nil
 }
 func (s *Store) EnergyDailyAtLocation(sn string, since float64, loc *time.Location) ([]map[string]any, error) {
-	rows, err := s.zonedEnergySummary(sn, since)
+	rows, err := s.zonedEnergySummary(sn, since, 0)
 	if err != nil {
 		return nil, err
 	}

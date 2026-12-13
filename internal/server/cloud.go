@@ -40,6 +40,7 @@ func (s *Server) UseNativeCloud() {
 		config.InsecureSkipVerify, _ = strconv.ParseBool(os.Getenv("JACKERY_MQTT_INSECURE_TLS"))
 		c.TLSConfig = config
 		c.Broker = os.Getenv("JACKERY_MQTT_BROKER")
+		c.RawTap = s.rawJackery
 		return nil
 	}, PollInterval: func() time.Duration {
 		v, _, err := s.settingValues()

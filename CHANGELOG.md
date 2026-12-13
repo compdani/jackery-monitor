@@ -9,6 +9,15 @@ Pre-1.0 means breaking changes can land in any minor.
 ## [Unreleased]
 
 ### Added
+- **`thin-samples` command.** Condenses old Siseli and EcoFlow readings to one
+  a minute. A dry run unless `--apply`; each day is rebuilt from its readings
+  before and after, and a day whose totals would move by more than 20 Wh or 0.5%
+  is left alone. On a copy of real data it freed 1.38 of 1.51 GB of readings.
+- **Raw device recording** (Settings → Backup). Records every Jackery and
+  EcoFlow message exactly as it arrives, including fields the app doesn't use
+  yet, for 1–72 hours or up to 200 MB, and survives restarts. Export downloads
+  it as gzipped JSON lines; Delete clears it. Off by default; it never changes
+  any totals.
 - **Multi-step automation rules.** A rule can have several conditions on any
   devices (Jackery, Siseli, EcoFlow, Tesla), joined with ALL or ANY, and an
   ordered list of steps that run in the background:
@@ -35,8 +44,24 @@ Pre-1.0 means breaking changes can land in any minor.
   a date range; the battery share is detected from history.
 - **Energy tab:** a Monthly card with calendar months, and a Reports view
   with CSV, print and presets.
+- **Permanent energy summaries:** `jackery archive-energy` checks which months older
+  than last month could be summarized, and `--apply` saves them as hourly and daily
+  rows. Totals, savings, charts, reports and the Tesla charge log read them.
+  Nothing is deleted yet.
+
+### Changed
+- **Siseli and EcoFlow history is stored about once a minute** instead of every
+  few seconds. Each stored reading carries the average power since the previous
+  one, so energy totals are unchanged; live status and automations still see
+  every reading.
 
 ### Fixed
+- **Siseli "Charged" energy** now equals its solar production (the portal's
+  half-hour totals, or the live estimate until they arrive) instead of
+  integrated solar + grid input power. A migration corrects stored minutes and
+  archived days.
+- AI energy totals no longer fail when a period has no readings, such as just after
+  midnight or for an offline device.
 - Load Energy and Live charts from numeric minute rollups, with resumable pack
   SOC materialization and indexed latest-pack snapshots. Keep charts visible and
   retry while history is being prepared; solar-charge control retains raw-data

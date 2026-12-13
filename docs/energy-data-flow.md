@@ -4,7 +4,13 @@ Raw observations and imported minute aggregates remain in `samples`. Siseli
 reported production is stored there with a stable device/interval key and
 `_energy_kind=portal_solar`. Repeating a request replaces that interval; a downward
 revision does not add energy a second time. Reported solar overrides estimated
-solar only. Charging, consumption and grid energy remain independent.
+solar only; consumption and grid energy remain independent.
+
+A Siseli inverter's charged energy (`input_wh`) is its solar production: the
+portal's interval totals where reported, else the live solar estimate. Its
+`input_power_w` (solar + grid at the inverter) is not integrated, because PV that
+passes straight through to the load never reaches its battery. The Jackery and
+EcoFlow devices it feeds report the true downstream input.
 
 `EnergyMinutes` reconstructs a requested window. It integrates raw observations
 across minute boundaries, respects imported authoritative minutes, and uses the
@@ -31,8 +37,8 @@ Direct administrative SQL edits to samples bypass these markers and require a
 rebuild (remove the device's `energy_ready:<serial>` settings record).
 
 `energy_daily_stats` is a locked PocketBase view collection over those numeric
-minutes. It exposes UTC-day sums, peaks and SOC bounds. Local-day API queries
-aggregate the same numeric table into quarter-hour summaries and apply the
+minutes, for administrative use. It exposes UTC-day sums, peaks and SOC bounds. Local-day API queries
+aggregate the numeric tables into quarter-hour summaries and apply the
 configured timezone at each timestamp, including historical DST rules. Totals and
 TOU savings use indexed SQL aggregation with exact window cutoffs; Go receives
 small numeric summaries rather than full telemetry payloads. The view is not itself materialized.
@@ -65,8 +71,33 @@ backfill is complete, chart SOC weighting reads raw pack snapshots. Afterwards i
 reads numeric snapshots, using the nearest within 30 minutes, capacity weighting
 and a 0–100 clamp. The pack API, AI pack query, pack count and solar balancing all
 share an indexed latest-snapshot query that merges legacy rows at the newest ts.
-No raw data is deleted and no retention boundary or permanent daily archive is
-introduced by these changes.
+
+## Archived months
+
+`energy_archived_until:<serial>` is a device's archive cutoff. Before it, reads use
+permanent hourly rows in `energy_hours`; from it on, `energy_minutes`.
+`Store.energyRows` joins the two, so every total, chart, savings and report query
+covers each moment once. Hourly rows carry the number of minutes behind each
+average. A range that starts or ends inside an archived hour takes that share of
+the hour, and charts reaching archived months use whole-hour buckets.
+`energy_daily` adds one row per local day with the battery temperature range and
+error codes.
+
+`jackery archive-energy` is a dry run: it computes each month older than last month,
+checks it against the minute table and lists the detail behind it. With `--apply`
+it also saves the summaries and moves the cutoff, in one transaction per device
+and month that re-checks the totals. It refuses a month whose minutes are still
+building or have pending changes, and refuses to run without a configured
+timezone. **Nothing is deleted yet**, and nothing runs it automatically.
+
+In the same transaction it saves two results that need minute detail: each Tesla
+charge entry's battery output, and the battery % at each smart-charge decision's
+sunrise. Archived hours also keep the output above the Tesla detection threshold,
+so later threshold changes don't affect them.
+
+Rebuilds never touch minutes before the cutoff. Readings and pack snapshots from
+archived months are ignored, output corrections there are rejected, and a legacy
+import reports them as `skipped_archived`.
 
 The rollup migration creates empty collections and their indexes. It does not
 reindex the historical samples table or build rollups during migration. Initial

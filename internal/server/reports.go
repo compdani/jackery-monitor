@@ -33,16 +33,13 @@ func (s *Server) periodEnergy(sn string, from, to float64, plan automation.CostP
 	}
 	loc := s.energyLocation()
 	// Savings need hourly rows for time-of-use plans.
-	summary, err := s.Store.EnergySummaryAtLocation(sn, from, loc)
+	summary, err := s.Store.EnergySummaryAtLocation(sn, from, to, loc)
 	if err != nil {
 		return nil, err
 	}
 	rows := []automation.Energy{}
 	for _, m := range summary {
 		ts := num.FloatFrom(m, "ts")
-		if ts >= to {
-			continue
-		}
 		ac := num.FloatFrom(m, "ac_input_wh")
 		off := int(num.FloatFrom(m, "utc_offset_s"))
 		rows = append(rows, automation.Energy{TS: int64(ts), InputWH: num.FloatFrom(m, "input_wh"), OutputWH: num.FloatFrom(m, "output_wh"), SolarWH: num.FloatFrom(m, "solar_wh"), ACInputWH: &ac, UTCOffsetSeconds: &off})
@@ -61,7 +58,7 @@ func (s *Server) energyMonths(st *store.Store, sn string, n int, now time.Time) 
 	loc := s.energyLocation()
 	cur, _ := monthBounds(now.In(loc))
 	oldest := cur.AddDate(0, -(n - 1), 0)
-	summary, err := st.EnergySummaryAtLocation(sn, float64(oldest.Unix()), loc)
+	summary, err := st.EnergySummaryAtLocation(sn, float64(oldest.Unix()), 0, loc)
 	if err != nil {
 		return nil, err
 	}

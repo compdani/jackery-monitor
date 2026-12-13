@@ -1,6 +1,7 @@
 <script lang="ts">
   import ElectricityRatesSettings from "./ElectricityRatesSettings.svelte";
   import LocalBackups from "./LocalBackups.svelte";
+  import RawCaptureSettings from "./RawCaptureSettings.svelte";
   import TeslaSettings from "./TeslaSettings.svelte";
   import IntelligenceSettings from './settings/IntelligenceSettings.svelte';
   import { createIntelligence } from './settings/intelligence.svelte';
@@ -307,5 +308,6 @@
 
   {#if subtab === 'backup'}
     <LocalBackups />
+    <RawCaptureSettings />
   {/if}
 </section>

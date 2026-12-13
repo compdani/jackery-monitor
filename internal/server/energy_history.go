@@ -20,21 +20,32 @@ func (s *Server) energySerial(r *http.Request, b map[string]any) string {
 	}
 	return sn
 }
+
+// energyLocation is the timezone for days and months, or UTC when none is set.
+// EnergyLocation is the configured energy timezone, for commands.
+func (s *Server) EnergyLocation() *time.Location { return s.energyLocation() }
+
 func (s *Server) energyLocation() *time.Location {
+	loc, _ := s.energyZone()
+	return loc
+}
+
+// energyZone also reports whether a timezone is configured.
+func (s *Server) energyZone() (*time.Location, bool) {
 	loc, _, _ := s.savedLocation()
 	zone := str(loc, "timezone")
 	if zone == "" {
 		if v, ok := loc["utc_offset_seconds"].(float64); ok {
-			return time.FixedZone("configured", int(v))
+			return time.FixedZone("configured", int(v)), true
 		}
 		if creds, err := s.siseliCreds(); err == nil && creds != nil {
 			zone = creds.TimeZone
 		}
 	}
 	if tz, err := time.LoadLocation(zone); err == nil && zone != "" {
-		return tz
+		return tz, true
 	}
-	return time.UTC
+	return time.UTC, false
 }
 func (s *Server) energyOffset() int {
 	_, offset := time.Now().In(s.energyLocation()).Zone()
@@ -130,6 +141,11 @@ func (s *Server) energyReadNow(w http.ResponseWriter, r *http.Request) bool {
 		bucket = 900
 	}
 	bucket = max(bucket, hours*3600/1500)
+	bucket, err := s.Store.EnergyHistoryBucket(sn, since, bucket)
+	if err != nil {
+		storageError(w, err)
+		return true
+	}
 	history, err := s.Store.WithContext(r.Context()).EnergyHistoryFromRollups(sn, since, bucket)
 	if errors.Is(err, store.ErrEnergyBuilding) {
 		jsonOut(w, 202, map[string]any{"building": true, "device_sn": sn})

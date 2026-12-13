@@ -29,7 +29,7 @@ func (s *Server) energyTotalsWithStore(st *store.Store, sn string, now float64, 
 	localNow := time.Unix(int64(now), 0).In(loc)
 	today := float64(time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, loc).Unix())
 	for window, since := range map[string]float64{"lifetime": 0, "today": today, "last_7d": now - 7*86400, "last_30d": now - 30*86400} {
-		summary, err := st.EnergySummaryAtLocation(sn, since, loc)
+		summary, err := st.EnergySummaryAtLocation(sn, since, 0, loc)
 		if err != nil {
 			return nil, err
 		}

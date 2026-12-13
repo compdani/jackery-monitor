@@ -1,7 +1,7 @@
 # Energy storage plan: fast charts, one-month detail, permanent daily history
 
-Status: **phases 1–3 written but not yet tried on the Pi; phases 4–8 not
-started** (2026-12-12). The tables below describe the code before phase 1, plus
+Status: **phases 1–3 running on the Pi; phase 4 written and checked on a copy of
+the Pi's database, not yet deployed; phases 5–8 not started** (2026-12-13). The tables below describe the code before phase 1, plus
 the reports and Tesla features merged since.
 
 ## Goals
@@ -36,6 +36,7 @@ features use them for the archived part.
 | `predictions` | Hourly forecast snapshots | up to ~86,000 rows | Deleted |
 | `automation_decisions`, solar-charge rows only | One decision every 30 s when on | up to ~86,000 rows | Deleted |
 | `energy_daily` (new) | One row per device per day | ~30 rows | **Kept forever** |
+| `energy_hours` (new) | One row per device per hour | ~720 rows | **Kept forever** |
 
 Smart-charge decisions, automation rule history and rescue events share the
 `automation_decisions` table and are **not** deleted.
@@ -43,6 +44,13 @@ Smart-charge decisions, automation rule history and rescue events share the
 \* One device, synthetic data, including indexes: a reading every 10 s and a
 five-pack snapshot every 60 s. Live updates can arrive every 2–3 s, so real
 `samples` may be several times larger.
+
+**Measured on the Pi's database (December 13, 2026, 3.4 GB, four devices):** almost
+all of it is `samples` (2.9 GB), and nearly all of that arrived since mid-November.
+October and earlier hold only 74 MB of readings; November holds about 920 MB, mostly
+from the Siseli inverter and the Delta, which save a reading every 6–10 seconds.
+`predictions` is the next largest, at about 270 MB with indexes. The permanent
+summaries take about 1 MB for three months.
 
 ## Review: everything that uses raw data
 
@@ -127,8 +135,8 @@ These must add `energy_daily` for archived months **before** anything is deleted
 
 | Column | Purpose |
 |---|---|
-| `device_sn`, `date` | Unique key; `date` is the local day |
-| `day_start`, `timezone` | Exact start time and the timezone used |
+| `device_sn`, `day_start` | Unique key. Not `date`: moving to a timezone further west can give two partial days the same date |
+| `date`, `timezone` | Local day and the timezone used |
 | `input_wh`, `output_wh`, `solar_wh`, `ac_input_wh`, `solar_charge_diverted_wh`, `transfer_in_wh` | Unrounded energy totals |
 | `peak_solar_w`, `peak_output_w` | Daily peaks |
 | `min_soc`, `max_soc`, `avg_soc` | Main battery %; empty when there was no reading |
@@ -136,10 +144,17 @@ These must add `energy_daily` for archived months **before** anything is deleted
 | `min_battery_temp_c`, `max_battery_temp_c` | Battery temperature range; empty when not reported |
 | `error_codes` | Each distinct non-zero error code seen that day |
 | `solar_coverage_s`, `minutes_recorded` | Shows how complete the day is |
-| `hourly` | One entry per local hour with its start time, the six energy totals, and average battery % with and without packs |
+| `high_output_min_w` | The Tesla detection threshold used |
 | `archived_at`, `version` | When and how the row was made |
 
-**Why keep `hourly`:** savings are calculated with your *current* rate plan, and
+### `energy_hours`: permanent, one row per device per local hour
+
+Built as a table instead of an `hourly` column, so one SQL query can join archived
+hours to live minutes. Each row holds the six energy totals, coverage, peaks, the
+lowest and highest battery %, averages with the number of minutes behind them, and
+the output above the Tesla detection threshold.
+
+**Why keep hours:** savings are calculated with your *current* rate plan, and
 time-of-use rates change by hour. Daily totals alone couldn't be re-priced if you
 edit your rates. It also fills the 30- and 45-day lookbacks, and allows an hourly
 chart for old days. Daylight-saving days have 23 or 25 entries.
@@ -215,6 +230,8 @@ roughly equal to the database size. Backups get smaller without it.
     entry's battery output before archiving its month and use the saved value
     afterwards. Changing the detection threshold then can't affect archived
     entries, and a new entry for archived dates needs a battery chosen by hand.
+    *Built:* archived hours also keep the detected output, so new entries can still
+    detect the battery.
 11. **Automation counts in reports.** These count solar-charge decisions that
     switched the plug, so deleting every solar-charge row in phase 6 would lower
     the counts for old months. Keep the few rows that switched the plug and delete
@@ -251,6 +268,12 @@ Each phase can ship by itself. Nothing is deleted until phase 5.
 - Add the cutoff guards for risks 1–3 and the fallbacks for risks 5, 6, 8 and 10.
 - **Done when** lifetime, daily, monthly, savings, report and Tesla charge log
   numbers are the same before and after archiving on a copy of the real database.
+- **Result (December 13, 2026):** archiving September–November on a copy changed 2 of
+  97,830 values, both by rounding: one day's solar by 0.01 kWh and one report's
+  minute count by 1. Deleting the old detail and then forcing a rebuild changed
+  nothing further.
+- The dry run is `jackery archive-energy`; `--apply` saves the summaries. Nothing
+  runs it automatically until phase 5.
 
 ### Phase 5: turn on cleanup
 - Review the dry run on the Pi, take a backup, then enable deletion.

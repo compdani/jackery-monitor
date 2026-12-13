@@ -45,6 +45,8 @@ func TestForecastHourlyRollupPreservesTelemetry(t *testing.T) {
 	}
 }
 
+// A Siseli's charged energy is its production (portal intervals, else live
+// solar), never its solar+grid input power; consumption stays measured.
 func TestPortalProductionOverridesSolarOnlyAndReconciles(t *testing.T) {
 	s := predictionStore(t)
 	const start = 1794762000.0
@@ -63,7 +65,7 @@ func TestPortalProductionOverridesSolarOnlyAndReconciles(t *testing.T) {
 			t.Fatal(err)
 		}
 		totals := EnergyTotals(minutes, start+3600, 0)["lifetime"].(map[string]any)
-		if math.Abs(numutil.FloatFrom(totals, "solar_wh")-(wh+99)) > 1e-8 || numutil.FloatFrom(totals, "input_wh") != 62 || numutil.FloatFrom(totals, "output_wh") != 93 {
+		if math.Abs(numutil.FloatFrom(totals, "solar_wh")-(wh+99)) > 1e-8 || math.Abs(numutil.FloatFrom(totals, "input_wh")-(wh+99)) > 1e-8 || numutil.FloatFrom(totals, "output_wh") != 93 {
 			t.Fatal(totals)
 		}
 		if minutes[0]["last_battery_pct"] != 49.0 {
@@ -117,7 +119,7 @@ func TestMaterializedEnergyReconcilesPortalRevision(t *testing.T) {
 			t.Fatal(err)
 		}
 		totals := EnergyTotals(summary, start+3600, 0)["lifetime"].(map[string]any)
-		if math.Abs(numutil.FloatFrom(totals, "solar_wh")-wh) > 1e-8 || math.Abs(numutil.FloatFrom(totals, "input_wh")-30) > 1e-8 {
+		if math.Abs(numutil.FloatFrom(totals, "solar_wh")-wh) > 1e-8 || math.Abs(numutil.FloatFrom(totals, "input_wh")-wh) > 1e-8 {
 			t.Fatal(totals)
 		}
 		daily, err := s.EnergyDailySummary("siseli:99", 0, 0)
@@ -132,7 +134,7 @@ func TestMaterializedEnergyReconcilesPortalRevision(t *testing.T) {
 
 func TestHourlyIncrementalRollupsMatchColdRebuild(t *testing.T) {
 	s := predictionStore(t)
-	sn := "siseli:hourly"
+	sn := "cloud:hourly"
 	start := 1794700800.0
 	for i, delta := range []float64{0, 3600, 7200, 1800} {
 		power := 360.0
@@ -178,7 +180,7 @@ func TestHistoricalTimezoneDaysAndDSTOffsets(t *testing.T) {
 		}
 	}
 	finishEnergyBuild(t, s, "zoned")
-	rows, err := s.EnergySummaryAtLocation("zoned", 0, loc)
+	rows, err := s.EnergySummaryAtLocation("zoned", 0, 0, loc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +259,7 @@ func TestEnergyBackfillResumesAndIdenticalProductionDoesNotDirty(t *testing.T) {
 
 func TestImportedBucketBackfillWithLiveRawBoundary(t *testing.T) {
 	s := predictionStore(t)
-	sn := "siseli:mixed"
+	sn := "cloud:mixed"
 	start := 1794700800.0 - 100000*60
 	_, err := s.App.DB().NewQuery(`WITH RECURSIVE n(x) AS (VALUES(0) UNION ALL SELECT x+1 FROM n WHERE x<99999)
  INSERT INTO samples (id,key,device_sn,ts,payload)
@@ -299,6 +301,26 @@ func TestImportedBucketBackfillWithLiveRawBoundary(t *testing.T) {
 	}
 	totals := EnergyTotals(rows, liveStart+7200, 0)["lifetime"].(map[string]any)
 	if math.Abs(numutil.FloatFrom(totals, "solar_wh")-100000) > 1e-8 || math.Abs(numutil.FloatFrom(totals, "input_wh")-360) > 1e-8 || math.Abs(numutil.FloatFrom(totals, "output_wh")-120) > 1e-8 {
+		t.Fatal(totals)
+	}
+}
+
+func TestSiseliChargedIsLiveSolarWithoutPortal(t *testing.T) {
+	s := predictionStore(t)
+	start := 1794700800.0
+	for i, ts := range []float64{start, start + 120, start + 300} {
+		// 360 W in at the inverter, of which 300 W is solar and 60 W grid.
+		if err := s.Put("samples", fmt.Sprintf("raw:%d", i), "siseli:live", map[string]any{"ts": ts, "input_power_w": 360.0, "ac_input_w": 60.0, "output_power_w": 120.0, "solar_input_w": 300.0}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	summary, err := s.EnergySummary("siseli:live", 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	totals := EnergyTotals(summary, start+3600, 0)["lifetime"].(map[string]any)
+	if math.Abs(numutil.FloatFrom(totals, "input_wh")-25) > 1e-8 || math.Abs(numutil.FloatFrom(totals, "solar_wh")-25) > 1e-8 ||
+		math.Abs(numutil.FloatFrom(totals, "ac_input_wh")-5) > 1e-8 || math.Abs(numutil.FloatFrom(totals, "output_wh")-10) > 1e-8 {
 		t.Fatal(totals)
 	}
 }

@@ -152,6 +152,9 @@ type ClientOptions struct {
 	HTTP         HTTPDoer
 	MQTT         MQTTTransport
 	Log          *slog.Logger
+	// RawTap, when set, sees every MQTT message for a known device with the
+	// params it decoded to (nil when nothing decoded). It must not block.
+	RawTap func(sn, topic string, payload []byte, params Params)
 }
 
 // Client is the private-API session for one EcoFlow app account
@@ -162,6 +165,7 @@ type Client struct {
 	APIHost  string
 
 	onUpdate UpdateFunc
+	rawTap   func(sn, topic string, payload []byte, params Params)
 	http     HTTPDoer
 	mqtt     MQTTTransport
 	log      *slog.Logger
@@ -214,7 +218,7 @@ func NewClient(o ClientOptions) *Client {
 	}
 	return &Client{
 		Email: strings.TrimSpace(o.Email), Password: o.Password, APIHost: host,
-		onUpdate: o.OnUpdate, http: h, mqtt: o.MQTT, log: lg,
+		onUpdate: o.OnUpdate, rawTap: o.RawTap, http: h, mqtt: o.MQTT, log: lg,
 		preferredID:  strings.TrimSpace(o.MQTTClientID),
 		mqttPort:     8883,
 		params:       map[string]Params{},
@@ -695,6 +699,10 @@ func (c *Client) onMessage(topic string, payload []byte) {
 		return
 	}
 	params := c.ParsePayload(payload)
+	if c.rawTap != nil {
+		sn, _ := MakeSN(rawSN)
+		c.rawTap(sn, topic, payload, params)
+	}
 	if len(params) == 0 {
 		cmds := PeekHeaderCmds(payload)
 		c.mu.Lock()

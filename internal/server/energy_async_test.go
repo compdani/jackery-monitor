@@ -58,7 +58,7 @@ func gateEnergyChart(t *testing.T, s *Server) (<-chan context.Context, chan stru
 	calls := &atomic.Int32{}
 	var once sync.Once
 	s.Store.App.ConcurrentDB().(*dbx.DB).QueryLogFunc = func(ctx context.Context, _ time.Duration, query string, _ *sql.Rows, _ error) {
-		if strings.Contains(query, "avg(CASE WHEN has_solar_w") {
+		if strings.Contains(query, "AS battery_pct") {
 			calls.Add(1)
 			once.Do(func() {
 				started <- ctx

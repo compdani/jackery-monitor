@@ -79,6 +79,10 @@ func (s *Server) advisorQuery(sn, name string, args map[string]any) map[string]a
 		}
 		bucket := max(60, requested)
 		hours := min(max(1, int((now-start+3599)/3600)+1), 45*24)
+		bucket, err := s.Store.EnergyHistoryBucket(sn, float64(now-int64(hours)*3600), bucket)
+		if err != nil {
+			return map[string]any{"error": err.Error()}
+		}
 		hist, err := s.energyBuckets(sn, float64(now-int64(hours)*3600), bucket)
 		if err != nil {
 			return map[string]any{"error": err.Error()}
@@ -131,7 +135,7 @@ func (s *Server) advisorQuery(sn, name string, args map[string]any) map[string]a
 			}
 			var actual any
 			if sun := num.FloatFrom(d, "sunrise_ts"); sun > 0 && sun <= float64(now) {
-				if v, _ := s.Store.SystemSOCAt(sn, sun, main, pack); v != nil {
+				if v, _ := s.sunriseSOC(sn, d, main, pack); v != nil {
 					actual = *v
 				}
 			}

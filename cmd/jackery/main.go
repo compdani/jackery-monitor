@@ -24,6 +24,8 @@ func main() {
 	app.RootCmd.AddCommand(importConfigCommand(app))
 	app.RootCmd.AddCommand(importHistoryCommand(app))
 	app.RootCmd.AddCommand(diagnoseCommand(app))
+	app.RootCmd.AddCommand(archiveEnergyCommand(app))
+	app.RootCmd.AddCommand(thinSamplesCommand(app))
 
 	app.OnServe().BindFunc(func(e *core.ServeEvent) error {
 		key, err := store.LoadKey(env("JACKERY_AT_REST_KEY_FILE", app.DataDir()+"/.jackery-creds.key"))
@@ -65,6 +67,7 @@ func main() {
 		go s.BMSLoop(ctx)
 		go s.AdvisorLoop(ctx)
 		go s.BackupLoop(ctx)
+		go s.RawCaptureLoop(ctx)
 		go s.RunNativeRealtime(ctx)
 		go s.Poll(ctx, 10*time.Second)
 		go s.PollTesla(ctx)

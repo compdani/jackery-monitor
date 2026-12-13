@@ -66,6 +66,10 @@ type Cloud struct {
 	token, userID, mqttKey string
 	mqtt                   mqtt.Client
 	macID                  string
+	// RawTap, when set, sees each unprocessed cloud response and MQTT
+	// message (kind: property, packs, mqtt). It must not block.
+	RawTap func(kind, sn string, body any)
+	idSN   map[string]string // device id -> serial, from Devices
 }
 
 func stringValue(v any) string {
@@ -228,6 +232,10 @@ func (c *Cloud) Devices(ctx context.Context) ([]CloudDevice, error) {
 		}
 		out = append(out, CloudDevice{id, pick(d, "devNickname", "devName", "deviceName", "modelName"), int(num.ParseFrom(d, "modelCode")), pick(d, "devModel", "modelName"), pick(d, "devSn", "deviceCode", "sn")})
 	}
+	c.idSN = map[string]string{}
+	for _, d := range out {
+		c.idSN[d.ID] = d.SN
+	}
 	return out, nil
 }
 func (c *Cloud) Properties(ctx context.Context, id string) (map[string]any, error) {
@@ -238,6 +246,13 @@ func (c *Cloud) Properties(ctx context.Context, id string) (map[string]any, erro
 		return nil, err
 	}
 	d := object(m["data"])
+	if c.RawTap != nil {
+		sn := c.idSN[id]
+		if sn == "" {
+			sn = "id:" + id
+		}
+		c.RawTap("property", sn, m["data"])
+	}
 	p := object(d["properties"])
 	for _, k := range []string{"packs", "subDevices", "expansionPacks", "extPacks", "battery_packs", "modules", "subBatteries", "batteryList", "battList"} {
 		if v := object(d["device"])[k]; v != nil {
@@ -252,6 +267,9 @@ func (c *Cloud) Packs(ctx context.Context, sn string) ([]any, error) {
 	m, err := c.get(ctx, "/v1/device/battery/pack/list", url.Values{"deviceSn": {sn}})
 	if err != nil {
 		return nil, err
+	}
+	if c.RawTap != nil {
+		c.RawTap("packs", sn, m["data"])
 	}
 	raw, _ := m["data"].([]any)
 	out := []any{}

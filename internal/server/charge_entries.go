@@ -41,6 +41,9 @@ type chargeEntry struct {
 	// suggestion for ChargedKWh; never used in the split).
 	CarKWh  float64 `json:"car_reported_kwh,omitempty"`
 	Session bool    `json:"from_session,omitempty"`
+	// Archived keeps the output used in the split for archived months. Never
+	// taken from a request.
+	Archived []chargeOutput `json:"archived,omitempty"`
 }
 
 func (e chargeEntry) validate() error {
@@ -138,21 +141,22 @@ func (s *Server) chargeOverPeriod(entries []chargeEntry, from, to float64) (char
 		var outputWH float64
 		var detected []map[string]any
 		if e.SourceSN == "" {
-			wh, found, err := s.detectTeslaOutput(a, b)
+			wh, found, err := s.detectTeslaOutput(e, a, b)
 			if err != nil {
 				return total, rows, err
 			}
 			outputWH, detected = wh, found
 		} else {
-			period, err := s.Store.EnergyPeriod(e.SourceSN, a, b)
+			wh, _, err := s.entryOutput(e, e.SourceSN, a, b, 0)
 			if err != nil {
 				return total, rows, err
 			}
-			outputWH = period.OutputWH
+			outputWH = wh
 		}
 		period := struct{ OutputWH float64 }{outputWH}
 		if e.Pending {
 			row, _ := toMap(e)
+			delete(row, "archived")
 			row["split"] = chargeSplit{OutputKWh: math.Round(period.OutputWH) / 1000, Currency: cur}
 			row["prorated"] = a > e.StartTS || b < e.EndTS
 			if detected != nil {
@@ -169,6 +173,7 @@ func (s *Server) chargeOverPeriod(entries []chargeEntry, from, to float64) (char
 		total.OutputKWh += sp.OutputKWh
 		total.WallCost += sp.WallCost
 		row, _ := toMap(e)
+		delete(row, "archived")
 		row["split"] = sp
 		row["prorated"] = a > e.StartTS || b < e.EndTS
 		if detected != nil {
@@ -235,7 +240,12 @@ func (s *Server) teslaSaveChargeEntry(w http.ResponseWriter, b map[string]any) {
 		storageError(w, err)
 		return
 	}
+	e.Archived = nil
 	for _, o := range existing {
+		// Saved output only fits the same battery and dates.
+		if o.ID == e.ID && o.SourceSN == e.SourceSN && o.StartTS == e.StartTS && o.EndTS == e.EndTS {
+			e.Archived = o.Archived
+		}
 		// A detected (no battery) entry looks at every battery, so it can't
 		// share time with any other entry.
 		clash := o.SourceSN == e.SourceSN || o.SourceSN == "" || e.SourceSN == ""
@@ -283,12 +293,12 @@ func (s *Server) teslaDetectMinW() float64 {
 	return 1000
 }
 
-// detectTeslaOutput finds Tesla charging in history when the battery is not
+// detectTeslaOutput finds e's Tesla charging in history when the battery is not
 // known: for every battery the car could charge from (each Jackery and
 // EcoFlow device; Siseli inverters only feed the Explorer, so counting them
 // would double count), it sums the energy of minutes whose output was at
 // least teslaDetectMinW. Other large loads in those minutes are counted too.
-func (s *Server) detectTeslaOutput(from, to float64) (float64, []map[string]any, error) {
+func (s *Server) detectTeslaOutput(e chargeEntry, from, to float64) (float64, []map[string]any, error) {
 	devices, err := s.reportDevices(nil)
 	if err != nil {
 		return 0, nil, err
@@ -298,10 +308,10 @@ func (s *Server) detectTeslaOutput(from, to float64) (float64, []map[string]any,
 	found := []map[string]any{}
 	for _, d := range devices {
 		sn := str(d, "device_sn")
-		if strings.HasPrefix(sn, "siseli:") {
+		if !canDetect(sn) {
 			continue
 		}
-		wh, minutes, err := s.Store.HighOutputEnergy(sn, from, to, minW)
+		wh, minutes, err := s.entryOutput(e, sn, from, to, minW)
 		if err != nil {
 			return 0, nil, err
 		}
