@@ -92,34 +92,8 @@ func (s *Store) EnsureEnergyRollups(sn string) error {
 			until = math.Min(math.Ceil(numutil.FloatFrom(dirty, "until")/60)*60, math.Floor(since/86400)*86400+86400)
 		}
 		if until > since {
-			minutes, err := tx.energyMinutesRange(sn, since, until)
-			if err != nil {
+			if err := tx.rebuildEnergyMinutes(sn, since, until); err != nil {
 				return err
-			}
-			_, err = tx.query("DELETE FROM energy_minutes WHERE device_sn={:sn} AND ts>={:since} AND ts<{:until}").Bind(dbx.Params{"sn": sn, "since": since, "until": until}).Execute()
-			if err != nil {
-				return err
-			}
-			for _, row := range minutes {
-				params := dbx.Params{
-					"id": ID()[:15], "sn": sn, "ts": numutil.FloatFrom(row, "ts"),
-					"input": numutil.FloatFrom(row, "input_wh"), "output": numutil.FloatFrom(row, "output_wh"),
-					"solar": numutil.FloatFrom(row, "solar_wh"), "ac": numutil.FloatFrom(row, "ac_input_wh"),
-					"diverted": numutil.FloatFrom(row, "solar_charge_diverted_wh"), "coverage": numutil.FloatFrom(row, "solar_coverage_s"),
-					"transfer": numutil.FloatFrom(row, "transfer_in_wh"),
-				}
-				for column, field := range minuteTelemetry {
-					params[column] = numutil.FloatFrom(row, field)
-					params["has_"+column] = row[field] != nil
-				}
-				_, err := tx.query(`INSERT INTO energy_minutes (
-    id,device_sn,ts,input_wh,output_wh,solar_wh,ac_input_wh,solar_charge_diverted_wh,solar_coverage_s,transfer_in_wh,
-    input_w,output_w,solar_w,ac_input_w,soc,system_soc,has_input_w,has_output_w,has_solar_w,has_ac_input_w,has_soc,has_system_soc)
-    VALUES ({:id},{:sn},{:ts},{:input},{:output},{:solar},{:ac},{:diverted},{:coverage},{:transfer},
-    {:input_w},{:output_w},{:solar_w},{:ac_input_w},{:soc},{:system_soc},{:has_input_w},{:has_output_w},{:has_solar_w},{:has_ac_input_w},{:has_soc},{:has_system_soc})`).Bind(params).Execute()
-				if err != nil {
-					return err
-				}
 			}
 		}
 		if initial {
@@ -152,6 +126,86 @@ func (s *Store) EnsureEnergyRollups(sn string) error {
 		return ErrEnergyBuilding
 	}
 	return nil
+}
+
+// rebuildEnergyMinutes replaces a device's minutes in [since, until) with
+// ones built from its samples. Call it inside a transaction.
+func (s *Store) rebuildEnergyMinutes(sn string, since, until float64) error {
+	minutes, err := s.energyMinutesRange(sn, since, until)
+	if err != nil {
+		return err
+	}
+	_, err = s.query("DELETE FROM energy_minutes WHERE device_sn={:sn} AND ts>={:since} AND ts<{:until}").Bind(dbx.Params{"sn": sn, "since": since, "until": until}).Execute()
+	if err != nil {
+		return err
+	}
+	for _, row := range minutes {
+		params := dbx.Params{
+			"id": ID()[:15], "sn": sn, "ts": numutil.FloatFrom(row, "ts"),
+			"input": numutil.FloatFrom(row, "input_wh"), "output": numutil.FloatFrom(row, "output_wh"),
+			"solar": numutil.FloatFrom(row, "solar_wh"), "ac": numutil.FloatFrom(row, "ac_input_wh"),
+			"diverted": numutil.FloatFrom(row, "solar_charge_diverted_wh"), "coverage": numutil.FloatFrom(row, "solar_coverage_s"),
+			"transfer": numutil.FloatFrom(row, "transfer_in_wh"),
+		}
+		for column, field := range minuteTelemetry {
+			params[column] = numutil.FloatFrom(row, field)
+			params["has_"+column] = row[field] != nil
+		}
+		_, err := s.query(`INSERT INTO energy_minutes (
+    id,device_sn,ts,input_wh,output_wh,solar_wh,ac_input_wh,solar_charge_diverted_wh,solar_coverage_s,transfer_in_wh,
+    input_w,output_w,solar_w,ac_input_w,soc,system_soc,has_input_w,has_output_w,has_solar_w,has_ac_input_w,has_soc,has_system_soc)
+    VALUES ({:id},{:sn},{:ts},{:input},{:output},{:solar},{:ac},{:diverted},{:coverage},{:transfer},
+    {:input_w},{:output_w},{:solar_w},{:ac_input_w},{:soc},{:system_soc},{:has_input_w},{:has_output_w},{:has_solar_w},{:has_ac_input_w},{:has_soc},{:has_system_soc})`).Bind(params).Execute()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// energyRefreshKey marks a device whose minutes are rebuilt in the
+// background after a calculation change: {cursor, until}.
+func energyRefreshKey(sn string) string { return "energy_refresh:" + sn }
+
+// RefreshEnergyRollups rebuilds one UTC day of a device's minutes marked
+// for refresh and reports whether days remain. Unlike a version change,
+// reads keep using the existing minutes meanwhile, so nothing falls back to
+// decoding raw readings.
+func (s *Store) RefreshEnergyRollups(sn string) (bool, error) {
+	if marker, err := s.Get("settings", energyRefreshKey(sn)); missing(err) || marker == nil {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	more := false
+	err := s.App.RunInTransaction(func(app core.App) error {
+		tx := &Store{App: app, ctx: s.ctx}
+		marker, err := tx.Get("settings", energyRefreshKey(sn))
+		if missing(err) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		cutoff, err := tx.EnergyCutoff(sn)
+		if err != nil {
+			return err
+		}
+		since := math.Max(numutil.FloatFrom(marker, "cursor"), cutoff)
+		end := numutil.FloatFrom(marker, "until")
+		until := math.Min(end, math.Floor(since/86400)*86400+86400)
+		if until > since {
+			if err := tx.rebuildEnergyMinutes(sn, since, until); err != nil {
+				return err
+			}
+		}
+		if until >= end {
+			return tx.Delete("settings", energyRefreshKey(sn))
+		}
+		more = true
+		marker["cursor"] = until
+		return tx.Put("settings", energyRefreshKey(sn), sn, marker)
+	})
+	return more, err
 }
 
 var minuteTelemetry = map[string]string{

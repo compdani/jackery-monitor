@@ -47,6 +47,10 @@ func (s *Server) EnergyLoop(ctx context.Context) {
 			if response.status != 200 {
 				s.Store.App.Logger().Error("energy totals", "device", sn, "status", response.status)
 			}
+			// One day per pass keeps the writer free for live readings.
+			if _, err := s.Store.WithContext(ctx).RefreshEnergyRollups(sn); err != nil && ctx.Err() == nil {
+				s.Store.App.Logger().Error("energy refresh", "device", sn, "error", err)
+			}
 		}
 		select {
 		case <-ctx.Done():

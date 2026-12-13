@@ -12,6 +12,13 @@ as `additional_solar_w` (left out while it is 0). In a reported half-hour, solar
 the portal value plus the integrated `additional_solar_w`. Thinning averages that
 field like the other power fields, counting a missing value as 0.
 
+To apply a calculation change to existing minutes without a "building" period,
+a migration writes `energy_refresh:<serial>` ({cursor, until}). `EnergyLoop`
+rebuilds one UTC day of it per pass with `RefreshEnergyRollups`, while reads keep
+using the current minutes. Deleting `energy_ready:<serial>` instead makes every
+caller that falls back to raw readings (forecast, advisor, solar charge) decode
+days of raw samples until the rebuild finishes, which can overwhelm a Pi.
+
 A Siseli inverter's charged energy (`input_wh`) is its solar production: the
 portal's interval totals where reported, else the live solar estimate. Its
 `input_power_w` (solar + grid at the inverter) is not integrated, because PV that

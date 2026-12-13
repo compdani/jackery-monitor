@@ -1,19 +1,14 @@
 package migrations
 
 import (
-	"github.com/pocketbase/pocketbase/core"
 	m "github.com/pocketbase/pocketbase/migrations"
+
+	"github.com/pocketbase/pocketbase/core"
 )
 
-// A Siseli inverter's half-hours with portal production dropped the PV of
-// its linked EcoFlow. Rebuild Siseli minutes so the EcoFlow's share is added
-// back. Archived months keep their summaries.
+// Superseded by 1797130003: this first version deleted the Siseli ready
+// markers, which made every reader decode raw readings while the minutes
+// were rebuilt.
 func init() {
-	m.Register(func(app core.App) error {
-		if _, err := app.FindCollectionByNameOrId("settings"); err != nil {
-			return nil
-		}
-		_, err := app.DB().NewQuery("DELETE FROM settings WHERE key LIKE 'energy_ready:siseli:%'").Execute()
-		return err
-	}, nil)
+	m.Register(func(app core.App) error { return nil }, nil)
 }
