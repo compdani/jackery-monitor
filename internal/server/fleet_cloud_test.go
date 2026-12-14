@@ -389,3 +389,66 @@ func TestBMSRoutesAndBLEInspectorMount(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 }
+
+func TestSiseliOverlayHoldsWeightedSOCAcrossOfflineAndRestart(t *testing.T) {
+	s, h := testServer(t)
+	token := contractToken(t, h)
+	if err := s.Store.Put("device_prefs", "siseli:99", "siseli:99", map[string]any{"ignore_inverter_soc": true}); err != nil {
+		t.Fatal(err)
+	}
+	contractJSON(t, h, "POST", "/api/bms/saved", `{"mac":"AA:BB:CC:DD:EE:01","alias":"Pack 1","capacity_wh":5120,"siseli_device_sn":"siseli:99"}`, token, 200)
+	contractJSON(t, h, "POST", "/api/ecoflow/devices", `{"sn":"R1","alias":"Delta","capacity_wh":2048,"siseli_device_sn":"siseli:99","roles":["solar","battery","output"]}`, token, 200)
+
+	now := float64(time.Now().Unix())
+	socBMS := 40.0
+	bmsRT := s.bmsInit()
+	bmsRT.mu.Lock()
+	bmsRT.live["AA:BB:CC:DD:EE:01"] = ble.Reading{SocPct: &socBMS, TS: &now}
+	bmsRT.mu.Unlock()
+	if err := (settingsDoc{s, "bms_last_soc"}).save("", map[string]bmsSavedSOC{"AA:BB:CC:DD:EE:01": {SocPct: socBMS, TS: now}}); err != nil {
+		t.Fatal(err)
+	}
+	socEF := 99
+	s.ecoflowUpdate("ecoflow:R1", ecoflow.Telemetry{BatteryPercent: &socEF, SolarInputW: 500}, ecoflow.Detail{})
+
+	base := map[string]any{"battery_percent": 12.0, "solar_input_w": 100.0, "output_power_w": 50.0, "source": "siseli"}
+	// Weighted SOC: (40*5120 + 99*2048) / (5120 + 2048) = 56.857 -> 56.9
+	liveOut := s.siseliOverlay("siseli:99", base)
+	if liveOut["battery_percent"] != 56.9 || liveOut["capacity_wh"] != 5120+2048 || liveOut["soc_held"] != nil {
+		t.Fatalf("live overlay = %v", liveOut)
+	}
+
+	// EcoFlow goes offline/stale: SOC stays smoothly at 56.9, stale solar dropped.
+	old := now - 7200
+	efRT := s.ecoflowInit()
+	efRT.mu.Lock()
+	cur := efRT.live["ecoflow:R1"]
+	cur.TS = &old
+	efRT.live["ecoflow:R1"] = cur
+	efRT.mu.Unlock()
+	efOffline := s.siseliOverlay("siseli:99", base)
+	if efOffline["battery_percent"] != 56.9 || efOffline["soc_held"] != true || efOffline["solar_input_w"] != 100.0 {
+		t.Fatalf("ecoflow offline overlay = %v", efOffline)
+	}
+
+	// Both BMS and EcoFlow offline/stale with ignore_inverter_soc: still 56.9 (never nil / "-").
+	bmsRT.mu.Lock()
+	bmsRT.live["AA:BB:CC:DD:EE:01"] = ble.Reading{SocPct: &socBMS, TS: &old}
+	bmsRT.mu.Unlock()
+	bothOffline := s.siseliOverlay("siseli:99", base)
+	if bothOffline["battery_percent"] != 56.9 || bothOffline["soc_held"] != true || bothOffline["capacity_wh"] != 5120+2048 {
+		t.Fatalf("both offline overlay = %v", bothOffline)
+	}
+
+	// Simulate server restart on the same database: seeded HeldOnly readings keep
+	// the weighted SOC smooth immediately before any BLE poll or EcoFlow MQTT message.
+	restarted := &Server{Store: s.Store, Key: s.Key}
+	afterRestart := restarted.siseliOverlay("siseli:99", base)
+	if afterRestart["battery_percent"] != 56.9 || afterRestart["soc_held"] != true || afterRestart["solar_input_w"] != 100.0 {
+		t.Fatalf("after restart overlay = %v", afterRestart)
+	}
+	le := afterRestart["linked_ecoflow"].([]map[string]any)
+	if len(le) != 1 || le[0]["fresh"] != false {
+		t.Fatalf("after restart linked_ecoflow = %v", le)
+	}
+}

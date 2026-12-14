@@ -469,6 +469,9 @@ type Live struct {
 	Telemetry map[string]any `json:"telemetry"`
 	Detail    map[string]any `json:"detail"`
 	TS        *float64       `json:"ts"`
+	// HeldOnly marks a reading restored from persistence (SOC only): never
+	// treated as fresh for watts/controls, only held for weighted SOC.
+	HeldOnly bool `json:"-"`
 }
 
 // LinkedRow is the {sn, alias, roles, capacity_wh, …} row passed to the
@@ -502,7 +505,7 @@ func mapOf(v any) map[string]any {
 }
 
 func isFresh(live *Live, now, staleS float64) bool {
-	if live == nil || live.TS == nil {
+	if live == nil || live.HeldOnly || live.TS == nil {
 		return false
 	}
 	if now-*live.TS > staleS {
@@ -626,6 +629,7 @@ func OverlayTelemetry(tele map[string]any, o OverlayOpts) map[string]any {
 	var loadInputs []map[string]any
 	haveOutputRole := false
 	var battWeights [][2]float64
+	socHeld := false
 	var linkedPayload []map[string]any
 	ecoflowCapacityWh := 0.0
 
@@ -659,9 +663,17 @@ func OverlayTelemetry(tele map[string]any, o OverlayOpts) map[string]any {
 			if detail == nil {
 				detail = map[string]any{}
 			}
+			staleTele := map[string]any{}
+			if lp != nil && lp.Telemetry != nil && lp.Telemetry["battery_percent"] != nil {
+				staleTele["battery_percent"] = lp.Telemetry["battery_percent"]
+				if has(roles, "battery") && regWh > 0 {
+					battWeights = append(battWeights, [2]float64{asF(lp.Telemetry["battery_percent"]), regWh})
+					socHeld = true
+				}
+			}
 			linkedPayload = append(linkedPayload, map[string]any{
 				"sn": d.SN, "alias": d.Alias, "device_type": d.DeviceType,
-				"roles": roles, "fresh": false, "telemetry": map[string]any{},
+				"roles": roles, "fresh": false, "telemetry": staleTele,
 				"detail": detail, "ts": liveTS,
 			})
 			if has(roles, "output") {
@@ -784,7 +796,7 @@ func OverlayTelemetry(tele map[string]any, o OverlayOpts) map[string]any {
 			weights = append([][2]float64{{asF(out["battery_percent"]), baseCapacityWh}}, weights...)
 		}
 		if soc, ok := WeightedSOC(weights); ok {
-			if out["inverter_soc_pct"] == nil && !truthy(out["bms_source"]) {
+			if out["inverter_soc_pct"] == nil && !truthy(out["bms_source"]) && !truthy(out["ignore_inverter_soc"]) {
 				out["inverter_soc_pct"] = out["battery_percent"]
 				out["main_soc_pct"] = out["battery_percent"]
 			}
@@ -792,6 +804,9 @@ func OverlayTelemetry(tele map[string]any, o OverlayOpts) map[string]any {
 			out["battery_percent"] = rounded
 			out["system_soc_pct"] = rounded
 			out["ecoflow_source"] = true
+			if socHeld {
+				out["soc_held"] = true
+			}
 		}
 	}
 

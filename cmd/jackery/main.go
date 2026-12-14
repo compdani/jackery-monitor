@@ -47,10 +47,17 @@ func main() {
 		s.UseNativeCloud()
 		s.Register(e)
 		ctx, cancel := context.WithCancel(context.Background())
+		bmsDone := make(chan struct{})
 		app.OnTerminate().BindFunc(func(e *core.TerminateEvent) error {
 			cancel()
 			if closer, ok := s.Cloud.(interface{ Close() }); ok {
 				closer.Close()
+			}
+			// Give any in-flight BlueZ scan/disconnect a moment to finish
+			// cleanly so frequent container rebuilds don't wedge the adapter.
+			select {
+			case <-bmsDone:
+			case <-time.After(3 * time.Second):
 			}
 			return e.Next()
 		})
@@ -64,7 +71,10 @@ func main() {
 		go s.RealtimeLoop(ctx)
 		go s.SiseliLoop(ctx)
 		go s.EcoFlowLoop(ctx)
-		go s.BMSLoop(ctx)
+		go func() {
+			defer close(bmsDone)
+			s.BMSLoop(ctx)
+		}()
 		go s.AdvisorLoop(ctx)
 		go s.BackupLoop(ctx)
 		go s.RawCaptureLoop(ctx)

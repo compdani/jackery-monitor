@@ -148,17 +148,36 @@ func TestOverlayGridIsOnlyTheShortfall(t *testing.T) {
 	}
 }
 
-func TestOverlayFallsBackWhenStaleOrDisabled(t *testing.T) {
-	tele := map[string]any{"battery_percent": 64}
+func TestOverlayHoldsStaleSOCAndSkipsWatts(t *testing.T) {
+	tele := map[string]any{"battery_percent": 64, "output_power_w": 120, "battery_status": 2}
 	packs := []Pack{{MAC: "AA:BB:CC:DD:EE:01", CapacityWh: 5000}}
+	// Stale reading (hours old): SOC and capacity stay held for smooth weighting,
+	// while stale power/current/voltage/status are NOT overlaid.
 	out := OverlayTelemetry(tele, OverlayOpts{Packs: packs, UseAsMain: true, Now: now0,
-		Live: map[string]Reading{"AA:BB:CC:DD:EE:01": {SocPct: f(10), TS: f(now0 - 500)}}})
-	if out["battery_percent"] != 64 {
-		t.Fatalf("out = %v", out)
+		Live: map[string]Reading{"AA:BB:CC:DD:EE:01": {SocPct: f(10), PowerW: f(-900), CurrentA: f(-18), VoltageV: f(50.0), TS: f(now0 - 50000)}}})
+	if out["battery_percent"] != 10.0 || out["system_soc_pct"] != 10.0 || out["bms_source"] != true ||
+		out["soc_held"] != true || out["capacity_wh"] != 5000 || out["output_power_w"] != 120 || out["battery_status"] != 2 {
+		t.Fatalf("stale held out = %v", out)
 	}
-	if _, has := out["bms_source"]; has {
+	if _, has := out["battery_power_w"]; has {
+		t.Fatalf("stale power must not be overlaid: %v", out)
+	}
+	// HeldOnly (seeded after restart) holds SOC even with a recent timestamp,
+	// without overwriting live power/status.
+	seeded := OverlayTelemetry(tele, OverlayOpts{Packs: packs, UseAsMain: true, Now: now0,
+		Live: map[string]Reading{"AA:BB:CC:DD:EE:01": {SocPct: f(35), TS: f(now0 - 10), HeldOnly: true}}})
+	if seeded["battery_percent"] != 35.0 || seeded["soc_held"] != true || seeded["output_power_w"] != 120 {
+		t.Fatalf("seeded out = %v", seeded)
+	}
+	// No reading at all falls back to portal SOC.
+	noReading := OverlayTelemetry(tele, OverlayOpts{Packs: packs, UseAsMain: true, Now: now0, Live: map[string]Reading{}})
+	if noReading["battery_percent"] != 64 {
+		t.Fatalf("noReading = %v", noReading)
+	}
+	if _, has := noReading["bms_source"]; has {
 		t.Fatal("bms_source must be absent")
 	}
+	// Disabled falls back to portal SOC.
 	out2 := OverlayTelemetry(tele, OverlayOpts{Packs: packs, UseAsMain: false, Now: now0,
 		Live: map[string]Reading{"AA:BB:CC:DD:EE:01": {SocPct: f(10), TS: f(now0)}}})
 	if out2["battery_percent"] != 64 {

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"github.com/compdani/jackery-monitor/internal/num"
+	"math"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -21,16 +22,23 @@ func (b bmsStore) Load() (ble.BmsData, error) {
 }
 func (b bmsStore) Save(d ble.BmsData) error { return b.save("", d) }
 
+type bmsSavedSOC struct {
+	SocPct float64 `json:"soc_pct"`
+	TS     float64 `json:"ts"`
+}
+
 // bmsRuntime owns the BMS registry, BLE poller, live readings and the BLE
 // inspector sessions. All of them share the process-wide adapter lock.
 type bmsRuntime struct {
-	once     sync.Once
-	reg      *ble.BmsRegistry
-	poller   *ble.Poller
-	sessions *ble.Sessions
-	mu       sync.Mutex
-	live     map[string]ble.Reading
-	wake     chan struct{}
+	once       sync.Once
+	reg        *ble.BmsRegistry
+	poller     *ble.Poller
+	sessions   *ble.Sessions
+	mu         sync.Mutex
+	live       map[string]ble.Reading
+	savedSOC   map[string]bmsSavedSOC
+	lastSaveTS map[string]float64
+	wake       chan struct{}
 }
 
 func (s *Server) bmsInit() *bmsRuntime {
@@ -39,7 +47,21 @@ func (s *Server) bmsInit() *bmsRuntime {
 		rt.reg = ble.NewBmsRegistry(bmsStore{settingsDoc{s, "bms_devices"}})
 		rt.poller = &ble.Poller{Adapter: s.FleetIO.BLE}
 		rt.sessions = ble.NewSessions(s.FleetIO.BLE, filepath.Join(s.Store.App.DataDir(), "ble_captures"))
-		rt.live, rt.wake = map[string]ble.Reading{}, make(chan struct{}, 1)
+		rt.live = map[string]ble.Reading{}
+		rt.savedSOC = map[string]bmsSavedSOC{}
+		rt.lastSaveTS = map[string]float64{}
+		rt.wake = make(chan struct{}, 1)
+		saved := map[string]bmsSavedSOC{}
+		if err := (settingsDoc{s, "bms_last_soc"}).load("", &saved); err == nil {
+			for _, p := range rt.reg.ListPacks() {
+				if v, ok := saved[p.MAC]; ok && v.TS > 0 {
+					soc, ts := v.SocPct, v.TS
+					rt.live[p.MAC] = ble.Reading{SocPct: &soc, TS: &ts, HeldOnly: true}
+					rt.savedSOC[p.MAC] = v
+					rt.lastSaveTS[p.MAC] = v.TS
+				}
+			}
+		}
 	})
 	return rt
 }
@@ -69,6 +91,7 @@ func (s *Server) bmsPoll(ctx context.Context) {
 		return
 	}
 	readings := rt.poller.PollAll(ctx, macs, 20*time.Second)
+	var saveSnap map[string]bmsSavedSOC
 	rt.mu.Lock()
 	for mac, reading := range readings {
 		if reading.Error != nil {
@@ -81,6 +104,18 @@ func (s *Server) bmsPoll(ctx context.Context) {
 			continue
 		}
 		rt.live[mac] = reading
+		if reading.SocPct != nil && reading.TS != nil {
+			soc, ts := *reading.SocPct, *reading.TS
+			prev, have := rt.savedSOC[mac]
+			if !have || math.Abs(prev.SocPct-soc) >= 0.5 || ts-rt.lastSaveTS[mac] >= 300 {
+				rt.savedSOC[mac] = bmsSavedSOC{SocPct: soc, TS: ts}
+				rt.lastSaveTS[mac] = ts
+				saveSnap = make(map[string]bmsSavedSOC, len(rt.savedSOC))
+				for k, v := range rt.savedSOC {
+					saveSnap[k] = v
+				}
+			}
+		}
 		if pack, ok := rt.reg.Get(mac); ok && pack.CapacityWh == 0 {
 			r := reading
 			if wh, ok := ble.InferCapacityWh(&r); ok {
@@ -89,6 +124,9 @@ func (s *Server) bmsPoll(ctx context.Context) {
 		}
 	}
 	rt.mu.Unlock()
+	if saveSnap != nil {
+		_ = settingsDoc{s, "bms_last_soc"}.save("", saveSnap)
+	}
 }
 
 // BMSLoop polls assigned JBD packs every BMS_POLL_INTERVAL_S (15 s default).
@@ -205,9 +243,21 @@ func (s *Server) bmsRoutes(w http.ResponseWriter, r *http.Request, b map[string]
 			return true
 		}
 		if n, err := ble.NormalizeMAC(mac); err == nil {
+			var saveSnap map[string]bmsSavedSOC
 			rt.mu.Lock()
 			delete(rt.live, n)
+			if _, ok := rt.savedSOC[n]; ok {
+				delete(rt.savedSOC, n)
+				delete(rt.lastSaveTS, n)
+				saveSnap = make(map[string]bmsSavedSOC, len(rt.savedSOC))
+				for k, v := range rt.savedSOC {
+					saveSnap[k] = v
+				}
+			}
 			rt.mu.Unlock()
+			if saveSnap != nil {
+				_ = settingsDoc{s, "bms_last_soc"}.save("", saveSnap)
+			}
 		}
 		jsonOut(w, 200, map[string]any{"ok": true})
 	case strings.HasPrefix(p, "/api/bms/inverter/") && m == "POST":

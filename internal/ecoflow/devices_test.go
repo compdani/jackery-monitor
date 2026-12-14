@@ -188,7 +188,7 @@ func TestOverlayWeightedSOCWithBMS(t *testing.T) {
 	}
 }
 
-func TestOverlaySkipsStale(t *testing.T) {
+func TestOverlaySkipsStaleWattsHoldsSOC(t *testing.T) {
 	now := float64(time.Now().Unix())
 	ef := ParamsToTelemetry(Params{"cms_batt_soc": 80.0, "pow_get_pv": 500.0, "pow_out_sum_w": 100.0}, TelemetryOpts{})
 	live := liveFor(ef.Map(), now-500, map[string]any{})
@@ -196,15 +196,45 @@ func TestOverlaySkipsStale(t *testing.T) {
 	out := OverlayTelemetry(map[string]any{"battery_percent": 40, "solar_input_w": 10, "output_power_w": 5, "source": "siseli"},
 		OverlayOpts{Linked: linked, LiveBySN: live, Now: now})
 	if asF(out["solar_input_w"]) != 10 || asF(out["output_power_w"]) != 5 {
-		t.Fatalf("out = %v", out)
+		t.Fatalf("stale watts must not be added: %v", out)
 	}
-	// Stale: keep Siseli SOC, but still count EcoFlow registry capacity.
-	if asF(out["battery_percent"]) != 40 || out["ecoflow_source"] == true ||
+	// Stale: hold last live EcoFlow SOC, keep capacity, mark soc_held and fresh=false.
+	if asF(out["battery_percent"]) != 80 || out["ecoflow_source"] != true || out["soc_held"] != true ||
 		asF(out["capacity_wh"]) != 2048 || asF(out["ecoflow_capacity_wh"]) != 2048 {
 		t.Fatalf("out = %v", out)
 	}
-	if out["linked_ecoflow"].([]map[string]any)[0]["fresh"] != false {
+	le := out["linked_ecoflow"].([]map[string]any)
+	if le[0]["fresh"] != false {
 		t.Fatal("expected fresh=false")
+	}
+	if asF(le[0]["telemetry"].(map[string]any)["battery_percent"]) != 80 {
+		t.Fatalf("expected held battery_percent on stale linked row: %v", le[0])
+	}
+}
+
+func TestOverlayWeightedSOCStaleHoldsSmooth(t *testing.T) {
+	now := float64(time.Now().Unix())
+	ef := ParamsToTelemetry(Params{"cms_batt_soc": 99.0, "pow_get_pv": 600.0, "pow_out_sum_w": 300.0}, TelemetryOpts{CapacityWh: 2048})
+	linked := []LinkedRow{{SN: "ecoflow:R351", Alias: "Delta", Roles: []string{"solar", "output", "battery"}, CapacityWh: 2048}}
+	// Base: 5120 Wh BMS at 40%. Expected weighted SOC with 2048 Wh EcoFlow at 99%:
+	// (40*5120 + 99*2048) / (5120 + 2048) = 56.857 -> 56.9
+	base := map[string]any{"battery_percent": 40.0, "capacity_wh": 5120, "bms_source": true,
+		"solar_input_w": 50, "output_power_w": 0, "source": "siseli"}
+
+	// EcoFlow offline/stale (hours old): SOC stays weighted at 56.9, stale watts skipped.
+	stale := OverlayTelemetry(base, OverlayOpts{Linked: linked, LiveBySN: liveFor(ef.Map(), now-20000, map[string]any{}), Now: now, BMSAlready: true})
+	if !approx(asF(stale["battery_percent"]), 56.9, 0.1) || stale["soc_held"] != true ||
+		asF(stale["solar_input_w"]) != 50 || asF(stale["output_power_w"]) != 0 || asF(stale["capacity_wh"]) != 5120+2048 {
+		t.Fatalf("stale ecoflow out = %v", stale)
+	}
+
+	// HeldOnly (seeded after restart) with recent timestamp still skips watts and holds SOC.
+	recent := now - 5
+	seeded := map[string]Live{"ecoflow:R351": {Telemetry: ef.Map(), TS: &recent, HeldOnly: true}}
+	outSeed := OverlayTelemetry(base, OverlayOpts{Linked: linked, LiveBySN: seeded, Now: now, BMSAlready: true})
+	if !approx(asF(outSeed["battery_percent"]), 56.9, 0.1) || outSeed["soc_held"] != true ||
+		asF(outSeed["solar_input_w"]) != 50 || outSeed["linked_ecoflow"].([]map[string]any)[0]["fresh"] != false {
+		t.Fatalf("seeded ecoflow out = %v", outSeed)
 	}
 }
 

@@ -108,11 +108,36 @@ func (a *Adapter) Scan(ctx context.Context, onAdv func(ble.Advertisement)) error
 	}()
 	select {
 	case err := <-errc:
+		if err != nil {
+			// tinygo's Linux Scan sets scanCancelChan before SetDiscoveryFilter
+			// and GetManagedObjects and doesn't clear it when either errors,
+			// which would make every later Scan return "already scanning".
+			_ = a.bt.StopScan()
+		}
 		return err
 	case <-ctx.Done():
-		_ = a.bt.StopScan()
-		<-errc
+		awaitScanStop(a.bt.StopScan, errc, scanStopRetry)
 		return nil
+	}
+}
+
+const scanStopRetry = 250 * time.Millisecond
+
+// awaitScanStop calls stop until the running scan returns on errc.
+// tinygo's Linux Scan makes several D-Bus calls before it records its cancel
+// channel. A StopScan in that window returns "not scanning" and changes
+// nothing, so a single call can leave the scan, and the adapter lock held by
+// its caller, running forever.
+func awaitScanStop(stop func() error, errc <-chan error, retry time.Duration) error {
+	for {
+		_ = stop()
+		t := time.NewTimer(retry)
+		select {
+		case err := <-errc:
+			t.Stop()
+			return err
+		case <-t.C:
+		}
 	}
 }
 
@@ -125,10 +150,11 @@ func (a *Adapter) lookup(ctx context.Context, address string) (bluetooth.Address
 	defer cancel()
 	found := make(chan struct{})
 	scanDone := make(chan struct{})
+	var scanErr error
 	var once sync.Once
 	go func() {
 		defer close(scanDone)
-		_ = a.Scan(sctx, func(adv ble.Advertisement) {
+		scanErr = a.Scan(sctx, func(adv ble.Advertisement) {
 			if strings.EqualFold(adv.Address, key) {
 				once.Do(func() { close(found) })
 			}
@@ -148,6 +174,9 @@ func (a *Adapter) lookup(ctx context.Context, address string) (bluetooth.Address
 	select {
 	case <-found:
 	default:
+		if scanErr != nil && !errors.Is(scanErr, context.Canceled) && !errors.Is(scanErr, context.DeadlineExceeded) {
+			return bluetooth.Address{}, fmt.Errorf("BLE scan for %s failed: %w", address, scanErr)
+		}
 		return bluetooth.Address{}, fmt.Errorf("device %s not found while scanning", address)
 	}
 	if !ok {

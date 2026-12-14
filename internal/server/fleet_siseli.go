@@ -544,6 +544,9 @@ func (s *Server) mergeFleetStatus(out map[string]any) {
 		tele[sn] = map[string]any{"telemetry": s.siseliOverlay(sn, t), "ts": e["ts"], "origin": e["origin"]}
 	}
 	for sn, l := range live {
+		if l.HeldOnly {
+			continue
+		}
 		tele[sn] = map[string]any{"telemetry": l.Telemetry, "detail": l.Detail, "ts": l.TS}
 	}
 	unique := []any{}

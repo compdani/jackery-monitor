@@ -341,7 +341,7 @@ func (r *BmsRegistry) SetUseAsMain(sn string, enabled bool) (InverterRow, error)
 // ------------------------------------------------------------------ overlay
 
 func fresh(r *Reading, now, staleS float64) bool {
-	if r == nil {
+	if r == nil || r.HeldOnly {
 		return false
 	}
 	if r.Error != nil && r.SocPct == nil {
@@ -376,6 +376,12 @@ func cloneTele(m map[string]any) map[string]any {
 		out[k] = v
 	}
 	return out
+}
+
+// heldSOC reports whether a stale or restored reading has a last live SOC to
+// hold so the headline percentage stays smooth while BLE is offline.
+func heldSOC(r *Reading) bool {
+	return r != nil && r.SocPct != nil
 }
 
 func stripInverterSOC(tele map[string]any) map[string]any {
@@ -457,7 +463,7 @@ func OverlayTelemetry(tele map[string]any, o OverlayOpts) map[string]any {
 		staleS = StaleAfterS
 	}
 
-	var weights []SocItem
+	var weights, held []SocItem
 	currents, powers := 0.0, 0.0
 	var voltage *float64
 	var hottest *float64
@@ -480,6 +486,9 @@ func OverlayTelemetry(tele map[string]any, o OverlayOpts) map[string]any {
 			totalWh += wh
 		}
 		if !fresh(reading, now, staleS) {
+			if wh > 0 && heldSOC(reading) {
+				held = append(held, SocItem{SocPct: *reading.SocPct, CapacityWh: float64(wh)})
+			}
 			continue
 		}
 		if reading.SocPct == nil || wh <= 0 {
@@ -501,7 +510,7 @@ func OverlayTelemetry(tele map[string]any, o OverlayOpts) map[string]any {
 			hottest = &t
 		}
 	}
-	soc, ok := WeightedSOC(weights)
+	soc, ok := WeightedSOC(append(append([]SocItem(nil), weights...), held...))
 	if !ok {
 		return finish(strip(out))
 	}
@@ -511,12 +520,19 @@ func OverlayTelemetry(tele map[string]any, o OverlayOpts) map[string]any {
 	out["battery_percent"] = rounded
 	out["system_soc_pct"] = rounded
 	out["bms_source"] = true
+	if len(held) > 0 {
+		out["soc_held"] = true
+	}
 	capWh := totalWh
 	if o.CapacityOverrideWh > 0 {
 		capWh = o.CapacityOverrideWh
 	}
 	if capWh != 0 {
 		out["capacity_wh"] = capWh
+	}
+	if len(weights) == 0 {
+		// Only held SOC: the inverter's own power and status stay.
+		return finish(strip(out))
 	}
 	if voltage != nil {
 		out["battery_voltage_v"] = roundN(*voltage, 3)

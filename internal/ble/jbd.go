@@ -289,6 +289,9 @@ type Reading struct {
 	MaxCellMv    *int        `json:"max_cell_mv"`
 	TS           *float64    `json:"ts"`
 	Error        *string     `json:"error"`
+	// HeldOnly marks a reading restored from persistence (SOC only): it never
+	// counts as fresh for live watts/status, only as a held SOC fallback.
+	HeldOnly bool `json:"-"`
 }
 
 func fp(f float64) *float64 { return &f }

@@ -60,6 +60,22 @@ func (s *Server) ecoflowInit() *ecoflowRuntime {
 		rt.reg = ecoflow.NewRegistry(ecoflowStore{settingsDoc{s, "ecoflow_devices"}})
 		rt.reconnect = ecoflow.NewReconnect(reconnectStore{settingsDoc{s, "ecoflow_reconnect"}})
 		rt.state, rt.live, rt.wake = "idle", map[string]ecoflow.Live{}, make(chan struct{}, 1)
+		for _, d := range rt.reg.ListDevices() {
+			rec, err := s.Store.Get("devices", d.SN)
+			if err != nil {
+				continue
+			}
+			tele, _ := rec["telemetry"].(map[string]any)
+			pct, ok := num.Parse(tele["battery_percent"])
+			ts := num.FloatFrom(rec, "last_update_ts")
+			if ok && ts > 0 {
+				rt.live[d.SN] = ecoflow.Live{
+					Telemetry: map[string]any{"battery_percent": pct},
+					TS:        &ts,
+					HeldOnly:  true,
+				}
+			}
+		}
 	})
 	return rt
 }
@@ -104,6 +120,7 @@ func (s *Server) ecoflowSetOutput(deviceSN, port string, on bool) (int, error) {
 	tele[teleKey] = on
 	cur.Telemetry = tele
 	cur.TS = &ts
+	cur.HeldOnly = false
 	rt.live[deviceSN] = cur
 	rt.mu.Unlock()
 
@@ -124,7 +141,7 @@ func (s *Server) ecoflowViewStatus(out map[string]any) {
 		return
 	}
 	live, ok := s.ecoflowLive()[sn]
-	if !ok || live.Telemetry == nil || live.TS == nil {
+	if !ok || live.HeldOnly || live.Telemetry == nil || live.TS == nil {
 		return
 	}
 	if *live.TS < num.FloatFrom(out, "last_update_ts") {
