@@ -2,7 +2,7 @@
   // Where the Tesla is plugged in, and the floors that protect each battery.
   import { onMount } from 'svelte';
   import { api, apiPost } from '$lib/api';
-  import { fleetChoices, deviceName } from './fleet';
+  import { fleetChoices, deviceName, isUnlisted } from './fleet';
   import type { TopologyConfig, TopologyStatus } from './types';
 
   const devices = $derived(fleetChoices());
@@ -38,7 +38,7 @@
       // Suggest sensible devices on first setup.
       if (!cfg.explorer_sn) cfg.explorer_sn = (jackery.find((d) => /2000/.test(d.name)) || jackery[0])?.sn || '';
       if (!cfg.feeder_sn) cfg.feeder_sn = siseli[0]?.sn || '';
-      if (!cfg.delta_sn) cfg.delta_sn = ecoflow[0]?.sn || '';
+      if (!cfg.delta_sn) cfg.delta_sn = (ecoflow.find((d) => d.parent === cfg.feeder_sn) || ecoflow[0])?.sn || '';
     } catch (err) {
       msg = err instanceof Error ? err.message : 'Failed to load';
     }
@@ -111,6 +111,7 @@
         <select id="tt-feeder" class="device-select" bind:value={cfg.feeder_sn}>
           <option value="">— none —</option>
           {#each siseli as d (d.sn)}<option value={d.sn}>{d.name}</option>{/each}
+          {#if isUnlisted(cfg.feeder_sn, siseli)}<option value={cfg.feeder_sn}>{cfg.feeder_sn} (not found)</option>{/if}
         </select>
       </div>
     </div>
@@ -125,6 +126,7 @@
         <select id="tt-exp" class="device-select" bind:value={cfg.explorer_sn}>
           <option value="">— none —</option>
           {#each jackery as d (d.sn)}<option value={d.sn}>{d.name}</option>{/each}
+          {#if isUnlisted(cfg.explorer_sn, jackery)}<option value={cfg.explorer_sn}>{cfg.explorer_sn} (not found)</option>{/if}
         </select>
       </div>
     </div>
@@ -159,6 +161,7 @@
           <select id="tt-delta" class="device-select" bind:value={cfg.delta_sn}>
             <option value="">— none —</option>
             {#each ecoflow as d (d.sn)}<option value={d.sn}>{d.name}</option>{/each}
+            {#if isUnlisted(cfg.delta_sn, ecoflow)}<option value={cfg.delta_sn}>{cfg.delta_sn} (not found)</option>{/if}
           </select>
         </div>
       </div>

@@ -229,6 +229,11 @@ func TestEcoFlowFleetAndSiseliOverlay(t *testing.T) {
 			t.Fatal("linked EcoFlow listed as its own fleet device")
 		}
 	}
+	// ...but automation pickers still need it, under its own serial.
+	linked, _ := v["cloud"].(map[string]any)["linked_devices"].([]any)
+	if len(linked) != 1 || linked[0].(map[string]any)["sn"] != "ecoflow:R1" || linked[0].(map[string]any)["parent_sn"] != "siseli:99" {
+		t.Fatal("linked_devices", linked)
+	}
 	packs, _ := v["battery_packs"].([]any)
 	if len(packs) != 1 || packs[0].(map[string]any)["source"] != "bms" || packs[0].(map[string]any)["rb"] != 44.0 {
 		t.Fatal(v["battery_packs"])

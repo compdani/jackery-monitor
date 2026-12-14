@@ -3,7 +3,7 @@
   // battery's output as Tesla charging until one of them fires.
   import { onMount } from 'svelte';
   import { api, apiPost } from '$lib/api';
-  import { fleetChoices, deviceName } from './fleet';
+  import { fleetChoices, deviceName, isUnlisted } from './fleet';
   import type { Rule } from './types';
 
   /** compact: the small Live-tab widget (one row, no explainer). */
@@ -109,6 +109,7 @@
     <div class="ts-row">
       <select class="device-select" bind:value={source} aria-label="Tesla is plugged into">
         {#each batteries as d (d.sn)}<option value={d.sn}>{d.name}</option>{/each}
+        {#if isUnlisted(source, batteries)}<option value={source}>{source} (not found)</option>{/if}
       </select>
       {#each rules as r (r.id)}
         <label class="ts-check ts-small">
@@ -152,6 +153,7 @@
         <span class="auto-label">Tesla is plugged into</span>
         <select bind:value={source}>
           {#each batteries as d (d.sn)}<option value={d.sn}>{d.name}</option>{/each}
+          {#if isUnlisted(source, batteries)}<option value={source}>{source} (not found)</option>{/if}
         </select>
       </label>
       <fieldset class="auto-field">

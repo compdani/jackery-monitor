@@ -177,6 +177,8 @@ export type StatusSnapshot = {
   cloud?: {
     devices?: CloudDevice[];
     devices_overview?: FleetDevice[];
+    /** EcoFlow units that are part of a Siseli inverter (kept out of the fleet). */
+    linked_devices?: { sn: string; name?: string; parent_sn?: string }[];
     selected_device_id?: string;
     pause_until?: number | null;
     contested_until?: number | null;

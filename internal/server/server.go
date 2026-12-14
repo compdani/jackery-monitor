@@ -610,7 +610,29 @@ func (s *Server) statusFleet(snapshotCloud any, rows []map[string]any) map[strin
 	}
 	cloud["devices_telemetry"] = fleetTelemetry
 	cloud["devices"] = devices
+	cloud["linked_devices"] = s.linkedDevices()
 	return cloud
+}
+
+// linkedDevices lists EcoFlow units that are part of a Siseli inverter. They
+// stay out of the fleet, but automation still targets them by serial (the
+// Tesla can charge from a linked Delta), so pickers need them.
+func (s *Server) linkedDevices() []map[string]any {
+	out := []map[string]any{}
+	for _, d := range s.ecoflowRegistry().ListDevices() {
+		if d.SiseliDeviceSN == nil || *d.SiseliDeviceSN == "" {
+			continue
+		}
+		name := d.Alias
+		if name == "" {
+			name = d.DeviceType
+		}
+		if name == "" {
+			name = d.SN
+		}
+		out = append(out, map[string]any{"sn": d.SN, "name": name, "parent_sn": *d.SiseliDeviceSN})
+	}
+	return out
 }
 
 // applyViewedDevice replaces the active snapshot's device fields with the
