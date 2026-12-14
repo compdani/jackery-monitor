@@ -258,14 +258,7 @@ func (s *Server) solarBalanceInputs(in *automation.SolarInput, st *automation.So
 	since := float64(now) - 86400*math.Max(2, c.BalanceEveryDays+1)
 	last, err := s.Store.LastMainSOCAtLeast(sn, since, c.BalanceTargetMainPct)
 	if errors.Is(err, store.ErrEnergyBuilding) {
-		var minutes []map[string]any
-		minutes, err = s.Store.EnergyMinutes(sn, since)
-		for _, row := range minutes {
-			if num.FloatFrom(row, "last_battery_pct") >= c.BalanceTargetMainPct {
-				v := num.FloatFrom(row, "ts")
-				last = &v
-			}
-		}
+		last, err = s.Store.LastRawSOCAtLeast(sn, since, c.BalanceTargetMainPct)
 	}
 	if err != nil {
 		return err
@@ -480,7 +473,7 @@ func (s *Server) solarChargeRoutes(w http.ResponseWriter, r *http.Request, b map
 	start := (now+offset)/86400*86400 - offset
 	minutes, e := s.Store.EnergySummary(sn, float64(start), 0)
 	if errors.Is(e, store.ErrEnergyBuilding) {
-		minutes, e = s.Store.EnergyMinutes(sn, float64(start))
+		minutes, e = s.Store.EnergyMinutesFallback(sn, float64(start), float64(now))
 	}
 	if e != nil {
 		storageError(w, e)

@@ -15,9 +15,14 @@ field like the other power fields, counting a missing value as 0.
 To apply a calculation change to existing minutes without a "building" period,
 a migration writes `energy_refresh:<serial>` ({cursor, until}). `EnergyLoop`
 rebuilds one UTC day of it per pass with `RefreshEnergyRollups`, while reads keep
-using the current minutes. Deleting `energy_ready:<serial>` instead makes every
-caller that falls back to raw readings (forecast, advisor, solar charge) decode
-days of raw samples until the rebuild finishes, which can overwhelm a Pi.
+using the current minutes. Deleting `energy_ready:<serial>` instead sends every
+caller that cannot answer "building" (forecast, advisor, solar charge, Live chart)
+to raw readings until the rebuild finishes.
+
+Those raw fallbacks go through `EnergyMinutesFallback`: it decodes raw readings
+one UTC day at a time, and one caller at a time, so a multi-day lookback over a
+5-second device never holds more than a day of decoded readings. Solar balance
+evidence while building uses `LastRawSOCAtLeast`, which SQLite answers directly.
 
 A Siseli inverter's charged energy (`input_wh`) is its solar production: the
 portal's interval totals where reported, else the live solar estimate. Its

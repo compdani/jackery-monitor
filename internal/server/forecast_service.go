@@ -454,7 +454,7 @@ func (s *Server) todayActualSolar(sn string, now int64, offset int) float64 {
 	if v, e := s.Store.SolarSinceFromRollups(sn, startToday); e == nil {
 		return v
 	}
-	if minutes, e := s.Store.EnergyMinutes(sn, startToday); e == nil {
+	if minutes, e := s.Store.EnergyMinutesFallback(sn, startToday, float64(now)); e == nil {
 		totals := store.EnergyTotals(minutes, float64(now), offset)
 		if t, ok := totals["today"].(map[string]any); ok {
 			return num.FloatFrom(t, "solar_wh")

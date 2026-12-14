@@ -43,7 +43,7 @@ func (s *Server) liveHistory(sn string) []map[string]any {
 			rows, err := s.Store.WithContext(ctx).EnergyLiveMinutes(sn, since)
 			if errors.Is(err, store.ErrEnergyBuilding) {
 				var minutes []map[string]any
-				minutes, err = s.Store.WithContext(ctx).EnergyMinutes(sn, since)
+				minutes, err = s.Store.WithContext(ctx).EnergyMinutesFallback(sn, since, float64(time.Now().Unix()))
 				rows = minutes
 			}
 			result := []map[string]any{}

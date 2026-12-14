@@ -83,7 +83,7 @@ func (s *Server) advisorQuery(sn, name string, args map[string]any) map[string]a
 		if err != nil {
 			return map[string]any{"error": err.Error()}
 		}
-		hist, err := s.energyBuckets(sn, float64(now-int64(hours)*3600), bucket)
+		hist, err := s.energyBuckets(sn, float64(now-int64(hours)*3600), bucket, float64(now))
 		if err != nil {
 			return map[string]any{"error": err.Error()}
 		}
@@ -387,7 +387,9 @@ func (s *Server) advisorBundle(ctx context.Context, sn string) map[string]any {
 	totals := map[string]any{}
 	if rows, err := s.Store.EnergyWindowTotals(sn, float64(now), s.tzOffset(), float64(now-8*86400)); err == nil {
 		totals = rows
-	} else if minutes, err := s.Store.EnergyMinutes(sn, float64(now-8*86400)); err == nil {
+	} else if !errors.Is(err, store.ErrEnergyBuilding) {
+		s.Store.App.Logger().Warn("advisor totals", "device", sn, "error", err)
+	} else if minutes, err := s.Store.EnergyMinutesFallback(sn, float64(now-8*86400), float64(now)); err == nil {
 		totals = store.EnergyTotals(minutes, float64(now), s.tzOffset())
 	}
 	delete(totals, "lifetime")

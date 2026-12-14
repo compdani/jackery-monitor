@@ -379,7 +379,7 @@ func TestEnergyBucketsAnswerWhileBuilding(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	building, err := s.energyBuckets("build", start, 600)
+	building, err := s.energyBuckets("build", start, 600, start+2*86400+60)
 	if err != nil || len(building) != 3 {
 		t.Fatal(building, err)
 	}

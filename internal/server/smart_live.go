@@ -88,7 +88,7 @@ func (s *Server) energyInputs(sn string, now int64, lookbackHours int) ([]foreca
 		}
 		fresh = store.EnergyHistory(recentMin, float64(now-600), 60)
 	} else if errors.Is(err, store.ErrEnergyBuilding) {
-		minutes, err := s.Store.EnergyMinutes(sn, min(since, float64(now-600)))
+		minutes, err := s.Store.EnergyMinutesFallback(sn, min(since, float64(now-600)), float64(now))
 		if err != nil {
 			return nil, 0, nil, err
 		}
@@ -353,7 +353,7 @@ func (s *Server) writeSmartDecisionDetails(w http.ResponseWriter, r *http.Reques
 		storageError(w, e)
 		return
 	}
-	samples, e := s.energyBuckets(sn, float64(ts), 600)
+	samples, e := s.energyBuckets(sn, float64(ts), 600, float64(time.Now().Unix()))
 	if e != nil {
 		storageError(w, e)
 		return

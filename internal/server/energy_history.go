@@ -167,12 +167,12 @@ func (s *Server) energyReadNow(w http.ResponseWriter, r *http.Request) bool {
 
 // energyBuckets is bucketed history that still answers, from raw samples, while
 // rollups are being prepared. Use it where a "building" reply is not possible.
-func (s *Server) energyBuckets(sn string, since float64, bucket int) ([]map[string]any, error) {
+func (s *Server) energyBuckets(sn string, since float64, bucket int, now float64) ([]map[string]any, error) {
 	rows, err := s.Store.EnergyHistoryFromRollups(sn, since, bucket)
 	if !errors.Is(err, store.ErrEnergyBuilding) {
 		return rows, err
 	}
-	minutes, err := s.Store.EnergyMinutes(sn, since)
+	minutes, err := s.Store.EnergyMinutesFallback(sn, since, now)
 	if err != nil {
 		return nil, err
 	}
